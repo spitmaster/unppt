@@ -198,7 +198,8 @@ export async function convert(input: InputSource, options: ConvertOptions): Prom
       propSlides.push({ note: await slideNotes(pkg, ref.part), hidden: !!r.hidden });
       yield {
         svg: r.svg, steps: anim.steps, auto: anim.auto, hidden: anim.hidden, transition: compileTransition(r.transition, sounds),
-        ...(anim.triggers.length ? { triggers: anim.triggers } : {}), ...(anim.fullScreen.length ? { fullScreen: anim.fullScreen } : {}), ...(r.hidden ? { skip: true } : {}),
+        ...(anim.triggers.length ? { triggers: anim.triggers } : {}), ...(anim.fullScreen.length ? { fullScreen: anim.fullScreen } : {}),
+        ...(anim.volume.length ? { volume: anim.volume } : {}), ...(r.hidden ? { skip: true } : {}),
         ...(advance ? { advance } : {}),
       };
     }

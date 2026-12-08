@@ -17,6 +17,43 @@ export const toggleMedia = (m: HTMLMediaElement) => run(m, 'toggle');
 /** 剪裁（秒）：data-trim-start 从开头剪掉，data-trim-end 从结尾剪掉 */
 const trimOf = (m: HTMLMediaElement) => ({ st: Number(m.dataset.trimStart) || 0, end: Number(m.dataset.trimEnd) || 0 });
 
+/** 淡入淡出此刻的系数（0~1）；没有淡入淡出、还没播过的是 1 */
+const fadeOf = new WeakMap<HTMLMediaElement, number>();
+
+/** 这个音视频自己的音量（0~1）：PowerPoint 里设的初始音量，或观看者在控制条上调的；记在 data-volume 上 */
+export function volumeOf(m: HTMLMediaElement): number {
+  const v = m.dataset.volume === undefined ? 1 : Number(m.dataset.volume);
+  return v >= 0 && v <= 1 ? v : 1;
+}
+
+/** 实际交给浏览器的音量 = 自己的音量 × 淡入淡出系数（两边互不覆盖） */
+function applyVolume(m: HTMLMediaElement) {
+  try { m.volume = volumeOf(m) * (fadeOf.get(m) ?? 1); } catch { /* 忽略 */ }
+}
+
+/** 调音量（0~1）；正在全屏播放的那一份跟着变 */
+export function setVolume(m: HTMLMediaElement, value: number) {
+  m.dataset.volume = String(Math.round(Math.max(0, Math.min(1, value)) * 100) / 100);
+  applyVolume(m);
+  const copy = fullCopies.get(m);
+  if (copy) setVolume(copy, value);
+}
+
+/** 静音 / 取消静音；正在全屏播放的那一份跟着变 */
+export function setMuted(m: HTMLMediaElement, muted: boolean) {
+  m.muted = muted;
+  const copy = fullCopies.get(m);
+  if (copy) copy.muted = muted;
+}
+
+/** 页面显示出来时：按 PowerPoint 里的设置摆好这个元素里音视频的初始音量和静音 */
+export function initVolume(el: Element, value: number, muted: boolean) {
+  const m = el.querySelector('audio,video') as HTMLMediaElement | null;
+  if (!m) return;
+  setVolume(m, value);
+  setMuted(m, muted);
+}
+
 /** 淡入、淡出（秒）：播放时每帧按播放位置调音量（剪裁后的开头淡入、结尾淡出） */
 function fades(m: HTMLMediaElement) {
   const fin = Number(m.dataset.fadeIn) || 0, fout = Number(m.dataset.fadeOut) || 0;
@@ -29,7 +66,8 @@ function fades(m: HTMLMediaElement) {
     let v = 1;
     if (fin && t < fin) v = Math.max(0, t / fin);
     if (fout && left < fout) v = Math.min(v, Math.max(0, left / fout));
-    m.volume = v;
+    fadeOf.set(m, v);
+    applyVolume(m);
     raf = m.paused ? 0 : win?.requestAnimationFrame(tick) ?? 0;
   };
   m.addEventListener('play', () => { if (!raf) tick(); });
@@ -65,7 +103,9 @@ function playFull(m: HTMLMediaElement): HTMLVideoElement | undefined {
   v.className = 'unppt-full';
   v.src = m.currentSrc || m.src;
   v.playsInline = true;
-  for (const k of ['trimStart', 'trimEnd', 'fadeIn', 'fadeOut'] as const) if (m.dataset[k]) v.dataset[k] = m.dataset[k];
+  for (const k of ['trimStart', 'trimEnd', 'fadeIn', 'fadeOut', 'volume'] as const) if (m.dataset[k]) v.dataset[k] = m.dataset[k];
+  v.muted = m.muted;
+  applyVolume(v);
   const at = m.currentTime;
   v.addEventListener('loadedmetadata', () => { if (at) v.currentTime = at; }, { once: true });
   const close = () => {

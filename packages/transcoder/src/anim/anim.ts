@@ -2,7 +2,7 @@
  * 动画编译：p:timing（主序列、触发器序列）-> 每次点击要执行的动作。
  * 单个效果见 effect.ts，强调终态见 emphasis.ts，运动路径见 motion.ts，页面切换见 transition.ts。
  */
-import type { AnimAction } from '../../../format/src/index';
+import type { AnimAction, MediaVolume } from '../../../format/src/index';
 import { attr, child, children, findAll, type XEl } from '../io/xml';
 import type { AnimContext } from './emphasis';
 import { afterEffects } from './after';
@@ -22,11 +22,13 @@ export interface CompiledAnim {
   hidden: string[];
   /** 播放时全屏的视频（p:video fullScrn="1"） */
   fullScreen: string[];
+  /** 音视频的初始音量和静音（p:cMediaNode 的 vol、mute） */
+  volume: MediaVolume[];
   warnings: string[];
 }
 
 export function compileTiming(timing: XEl | undefined, existing: Set<string>, ctx: AnimContext): CompiledAnim {
-  const result: CompiledAnim = { steps: [], auto: [], hidden: [], fullScreen: [], warnings: [], triggers: [] };
+  const result: CompiledAnim = { steps: [], auto: [], hidden: [], fullScreen: [], volume: [], warnings: [], triggers: [] };
   if (!timing) return result;
   const seqs = findAll(timing, 'p:seq');
   const main = seqs.find((s) => attr(child(s, 'p:cTn'), 'nodeType') === 'mainSeq');

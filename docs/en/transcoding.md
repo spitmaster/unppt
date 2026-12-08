@@ -969,6 +969,7 @@ classDiagram
     +AnimAction[] auto
     +string[] hidden
     +string[] fullScreen
+    +MediaVolume[] volume
     +triggers
     +SlideTransition transition
     +boolean skip

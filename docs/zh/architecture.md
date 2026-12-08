@@ -328,6 +328,7 @@ classDiagram
     +auto: AnimAction[]
     +hidden: string[]
     +fullScreen?: string[]
+    +volume?: MediaVolume[]
     +triggers?
     +transition?: SlideTransition
     +skip?: boolean

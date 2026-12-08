@@ -45,6 +45,11 @@ export interface DeckSlide {
   hidden: string[];
   /** 播放时全屏的视频（元素编号，PowerPoint 的"全屏播放"） */
   fullScreen?: string[];
+  /**
+   * 音视频的初始音量（PowerPoint 里设的）：元素编号、音量（0~1，线性）、是否静音。
+   * 只列出不是"音量 1、不静音"的；没列出的按音量 1、不静音播
+   */
+  volume?: MediaVolume[];
   /** 触发器动画：点击某个元素时依次播放的动作（每点一次播一组），不影响普通的点击顺序 */
   triggers?: { uid: string; steps: AnimAction[][] }[];
   /** 页面切换效果 */
@@ -56,6 +61,13 @@ export interface DeckSlide {
    * 到时间且动画都播完才翻页）；click 为 false 时单击画面不换片（键盘和接口照常）
    */
   advance?: { after?: number; click?: false };
+}
+
+export interface MediaVolume {
+  uid: string;
+  /** 0~1 */
+  value: number;
+  muted?: true;
 }
 
 export type AnimEffect =

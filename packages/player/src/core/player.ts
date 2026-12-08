@@ -6,7 +6,7 @@ import type { AnimAction, DeckSlide, PlayerState } from '../../../format/src/ind
 import { AnimationEngine } from '../anim/engine';
 import { injectCss } from '../css';
 import type { DeckLike } from '../deck';
-import { MediaPlayer, mediaCommand } from '../media';
+import { MediaPlayer, initVolume, mediaCommand } from '../media';
 import { MediaBar } from '../ui/media-bar';
 import { BlankScreen } from '../ui/blank-screen';
 import { runTransition } from '../transitions/transitions';
@@ -309,6 +309,7 @@ export class Player {
     const still = this.opts.static === true;
     if (!still) for (const uid of data.hidden) this.find(uid)?.classList.add('unppt-hide');
     for (const uid of data.fullScreen ?? []) this.find(uid)?.querySelector('video')?.setAttribute('data-full-screen', '1');
+    for (const v of data.volume ?? []) { const el = this.find(v.uid); if (el) initVolume(el, v.value, !!v.muted); }
     for (const tr of data.triggers ?? []) this.find(tr.uid)?.classList.add('unppt-trigger');
     if (!still) {
       if (animated) this.engine.play(data.auto);

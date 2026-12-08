@@ -612,6 +612,7 @@ The converter writes a video as `<foreignObject><video data-media="1" src="media
 | Trim | `data-trim-start` / `data-trim-end` (seconds): stop at the trim end, loop back to the trim start |
 | Fade in / out | `data-fade-in` / `data-fade-out` (seconds): volume adjusted each frame by position |
 | Full-screen playback | Videos listed in the slide's `fullScreen` get a black-backed, aspect-fit copy over the whole slide while playing; removed when finished, stopped or on slide change |
+| Initial volume, mute | For media listed in the slide's `volume`, the volume is stored in `data-volume` (0–1) and mute is applied when the slide is shown; effective volume = `data-volume` × the fade factor |
 | Play across slides (background music) | Action with `across: N` (N > 1): the media element moves to the persistent container and keeps playing across slide changes until it leaves the N-slide range |
 | Loop | Action with `loop: true` |
 
@@ -620,6 +621,8 @@ External media files in `media/` should be served by a server that supports HTTP
 ### 12.2 Control bar
 
 `ui/media-bar.ts`: when the mouse is over a video or an audio icon, a control bar appears below it (play/pause, seek slider, `current / total` time); on touch screens, tap to show it. Clicks on the bar never advance; trimmed media can only be dragged within the trimmed range.
+
+The rightmost item on the bar is a speaker button: clicking it toggles mute; hovering it (tapping it on touch screens) pops up a vertical volume slider right above it (below it when there is no room above). Dragging changes the volume of this one media element only; dragging to 0 equals mute, and dragging up while muted unmutes. Browsers that do not let pages set the volume (Safari on iOS and similar) only get the speaker button, without the slider. Volume is each viewer's own setting: no `change` event is sent and it is not synced to watchers in a live class; leaving the slide and coming back restores the initial volume set in PowerPoint.
 
 ### 12.3 Animation and transition sounds
 

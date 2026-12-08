@@ -553,7 +553,7 @@ The rules of `sync` (the `sync` method in `packages/player/src/core/player.ts`):
 - The target is exactly the **next step**, or the current slide is finished and the target is the **start of the next slide**: animations and transitions play, as if clicked locally;
 - Slide and step are the **same** as now: no navigation, only the extra parts below are aligned (receiving the same message twice is harmless);
 - Any other case (student joins midway, reconnects, lost a few messages): jump straight to the target's final state;
-- The extra parts of the state are aligned too: `blank` (black/white screen), `triggers` (how many groups each trigger has played), `media` (whether audio/video is playing and its current time; the position is only changed if it differs by more than **1.5 seconds**, so network delay does not cause jitter).
+- The extra parts of the state are aligned too: `blank` (black/white screen), `triggers` (how many groups each trigger has played), `media` (whether audio/video is playing and its current time; the position is only changed if it differs by more than **1.5 seconds**, so network delay does not cause jitter). Volume and mute are not synced: they belong to each viewer's own device, and adjusting them on the presenter side sends no `change`.
 
 ```mermaid
 flowchart TD

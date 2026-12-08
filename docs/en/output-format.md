@@ -208,6 +208,7 @@ classDiagram
     +auto AnimAction[]
     +hidden string[]
     +fullScreen string[]
+    +volume MediaVolume[]
     +triggers Trigger[]
     +transition SlideTransition
     +skip boolean
@@ -305,6 +306,7 @@ classDiagram
 | `auto` | `AnimAction[]` | Yes | Actions run automatically on entering the slide (before step 0) |
 | `hidden` | `string[]` | Yes | uids hidden at step 0 (elements with entrance animations) |
 | `fullScreen` | `string[]` | Optional | Videos that play full screen (element uids) |
+| `volume` | `{ uid, value, muted? }[]` | Optional | Initial volume of audio/video as set in PowerPoint: element uid, `value` (0–1), `muted`. Only media that are not "volume 1, not muted" are listed |
 | `triggers` | `{ uid, steps }[]` | Optional | Triggers: clicking element `uid` plays the groups in `steps` one at a time (one group per click) |
 | `transition` | `SlideTransition` | Optional | Transition into this slide, see section 8 |
 | `skip` | `boolean` | Optional | Hidden slide: skipped in sequential playback, reachable through links and `goto` |

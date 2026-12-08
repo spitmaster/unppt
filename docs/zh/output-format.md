@@ -208,6 +208,7 @@ classDiagram
     +auto AnimAction[]
     +hidden string[]
     +fullScreen string[]
+    +volume MediaVolume[]
     +triggers Trigger[]
     +transition SlideTransition
     +skip boolean
@@ -305,6 +306,7 @@ classDiagram
 | `auto` | `AnimAction[]` | 是 | 进入页面时（第 0 步之前）自动执行的动作 |
 | `hidden` | `string[]` | 是 | 第 0 步时隐藏的元素 uid（有进入动画的元素） |
 | `fullScreen` | `string[]` | 可选 | 播放时全屏的视频（元素 uid） |
+| `volume` | `{ uid, value, muted? }[]` | 可选 | 音视频的初始音量（PowerPoint 里设的）：元素 uid、音量 `value`（0~1）、是否静音 `muted`。只列出不是"音量 1、不静音"的 |
 | `triggers` | `{ uid, steps }[]` | 可选 | 触发器：点击 `uid` 元素时依次播放 `steps` 里的一组（每点一次播一组） |
 | `transition` | `SlideTransition` | 可选 | 进入这一页时的切换效果，见第 8 节 |
 | `skip` | `boolean` | 可选 | 隐藏的幻灯片：顺序放映跳过，但可以通过链接、`goto` 跳过去 |
