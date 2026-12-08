@@ -114,6 +114,7 @@ def main():
                 data = data.replace(b"<p:video>", b'<p:video fullScrn="1">')
             zout.writestr(item, data)
     subprocess.run(["node", "packages/transcoder/dist/cli.js", "convert", str(full), "--output", "single", "-o", str(player_dir / "videofull.html"), "-q"], cwd=ROOT, check=True)
+    subprocess.run(["node", "packages/transcoder/dist/cli.js", "convert", "testcases/media-volume.pptx", "--output", "single", "-o", str(player_dir / "volume.html"), "-q"], cwd=ROOT, check=True)
     s1, player_url = serve(player_dir)
     s2, host_url = serve(host_dir)
 
@@ -497,6 +498,73 @@ def main():
         g21 = page21.evaluate("document.querySelectorAll('video.unppt-full').length")
         check(f21 == [True, 0, 0] and s21 == 0 and p21 is True and g21 == 0,
               f"全屏播放：盖满整页并播放 {f21}、不翻页 {s21}、点它暂停 {p21}、翻页后去掉 {g21}")
+
+        # ---------------- 21b. 音量：初始音量和静音按 PowerPoint 的设置；喇叭按钮上弹出竖向滑块，拖它改音量；点喇叭静音；都不翻页
+        MV = "(() => { const m = document.querySelector('video,audio'); return [m.volume, m.muted]; })()"
+        CENTER = "(sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.y, r.height]; }"
+
+        def volume_page(slide):
+            pg = b.new_page(viewport={"width": 960, "height": 540})
+            pg.goto(f"{player_url}/volume.html?timings=0&slide={slide}")
+            pg.wait_for_function("window.unppt !== undefined && !!document.querySelector('video,audio')")
+            return pg
+
+        def hover_speaker(pg):
+            """鼠标移到媒体上（出现控制条），再移到喇叭按钮上（弹出滑块）；返回喇叭按钮的中心"""
+            m = pg.evaluate(CENTER, "[data-link=media]")
+            pg.mouse.move(m[0], m[1])
+            pg.wait_for_timeout(300)
+            sp = pg.evaluate(CENTER, ".unppt-vol button")
+            pg.mouse.move(sp[0], sp[1], steps=8)
+            pg.wait_for_timeout(200)
+            return sp
+
+        pv0 = volume_page(0)
+        init0 = pv0.evaluate(MV)
+        pv1 = volume_page(1)
+        init1 = pv1.evaluate(MV)
+        pv2 = volume_page(2)
+        init2 = pv2.evaluate(MV) + [pv2.evaluate("document.querySelector('audio').dataset.volume")]
+        check(init0 == [0.5, False] and init1 == [0.25, False] and init2 == [0.8, True, "0.8"],
+              f"初始音量按 PowerPoint 的设置：不写 vol 的音频 {init0}、25% 的视频 {init1}、静音的音频 {init2}")
+        sp = hover_speaker(pv1)
+        pop = pv1.evaluate("[getComputedStyle(document.querySelector('.unppt-vpop')).display, document.querySelector('.unppt-vpop input').value]")
+        popr = pv1.evaluate(CENTER, ".unppt-vpop")
+        rng = pv1.evaluate(CENTER, ".unppt-vpop input")
+        # 滑块是竖的（高大于宽），在喇叭按钮上方；点靠上的位置 = 调大
+        vertical = rng[3] > 60 and popr[2] + popr[3] <= sp[1]
+        pv1.mouse.move(rng[0], rng[2] + rng[3] * 0.1, steps=5)
+        pv1.mouse.down()
+        pv1.mouse.up()
+        up = pv1.evaluate(MV)
+        pv1.mouse.move(rng[0], rng[2] + rng[3] * 0.1)
+        pv1.mouse.down()
+        pv1.mouse.move(rng[0], rng[2] + rng[3] * 0.7, steps=6)
+        pv1.mouse.up()
+        down = pv1.evaluate(MV)
+        check(pop == ["block", "25"] and vertical and up[0] > 0.8 and 0.1 < down[0] < 0.5 and pv1.evaluate("window.unppt.getState()")["slide"] == 1,
+              f"音量滑块：弹出 {pop}、竖向且在按钮上方 {vertical}、点上端后音量 {up[0]}、往下拖后 {down[0]}，不翻页")
+        pv1.mouse.click(sp[0], sp[1])
+        muted = pv1.evaluate(MV) + [pv1.evaluate("document.querySelector('.unppt-vol button').classList.contains('unppt-muted')")]
+        pv1.mouse.click(sp[0], sp[1])
+        unmuted = pv1.evaluate(MV)
+        check(muted == [down[0], True, True] and unmuted == [down[0], False] and pv1.evaluate("window.unppt.getState()")["slide"] == 1,
+              f"点喇叭静音 {muted}、再点恢复 {unmuted}，音量不变、不翻页")
+        hover_speaker(pv2)
+        rng2 = pv2.evaluate(CENTER, ".unppt-vpop input")
+        shown2 = pv2.evaluate("document.querySelector('.unppt-vpop input').value")
+        pv2.mouse.click(rng2[0], rng2[2] + rng2[3] * 0.5)
+        drag2 = pv2.evaluate(MV)
+        check(shown2 == "0" and not drag2[1] and 0.3 < drag2[0] < 0.7, f"静音时滑块在 {shown2}，往上拖恢复出声 {drag2}")
+        # 音量和淡入相乘：25% 的视频淡入 3 秒，播放不到 1 秒时音量在 0 和 0.25×0.6 之间
+        pv1.evaluate("(() => { const v = document.querySelector('video'); v.dataset.volume = '0.25'; v.dataset.fadeIn = '3'; })()")
+        vc = pv1.evaluate(CENTER, "video")
+        pv1.mouse.click(vc[0], vc[1])
+        pv1.wait_for_timeout(900)
+        fade = pv1.evaluate("[document.querySelector('video').volume, document.querySelector('video').currentTime]")
+        check(0 < fade[0] < 0.15 and fade[1] > 0.3, f"音量和淡入相乘：播放 {fade[1]:.1f} 秒时音量 {fade[0]:.3f}")
+        for pg in (pv0, pv1, pv2):
+            pg.close()
 
         # ---------------- 22. 放映习惯：B 黑屏、任意键回来（不翻页）、W 白屏、点击回来、输入页码回车跳页
         page22 = b.new_page(viewport={"width": 960, "height": 540})

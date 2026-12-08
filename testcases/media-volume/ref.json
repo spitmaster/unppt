@@ -1,0 +1,188 @@
+{
+ "version": 8,
+ "level": "full",
+ "slideWidthPt": 960.0,
+ "slideHeightPt": 540.0,
+ "imageWidth": 1280,
+ "imageHeight": 720,
+ "slides": [
+  {
+   "index": 0,
+   "hidden": false,
+   "shapes": [
+    {
+     "id": 2,
+     "name": "TextBox 1",
+     "type": 17,
+     "x": 60.0,
+     "y": 60.0,
+     "w": 700.0,
+     "h": 60.0,
+     "rot": 0.0,
+     "visible": true,
+     "autoShapeType": 1,
+     "lines": [
+      {
+       "start": 0,
+       "len": 9,
+       "text": "音频：音量 50%",
+       "x": 67.2,
+       "y": 63.6,
+       "w": 205.88,
+       "h": 33.6
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "name": "tone",
+     "type": 16,
+     "x": 400.0,
+     "y": 240.0,
+     "w": 48.0,
+     "h": 48.0,
+     "rot": 0.0,
+     "visible": true,
+     "autoShapeType": 1
+    }
+   ],
+   "effects": [
+    {
+     "index": 0,
+     "type": 0,
+     "exit": false,
+     "trigger": 2,
+     "dur": 0,
+     "delay": 0,
+     "shapeId": null,
+     "paragraph": 0
+    }
+   ],
+   "triggerHidden": [
+    3
+   ],
+   "steps": 0,
+   "keptSlideshow": false,
+   "approxSteps": false
+  },
+  {
+   "index": 1,
+   "hidden": false,
+   "shapes": [
+    {
+     "id": 2,
+     "name": "TextBox 1",
+     "type": 17,
+     "x": 60.0,
+     "y": 30.0,
+     "w": 800.0,
+     "h": 60.0,
+     "rot": 0.0,
+     "visible": true,
+     "autoShapeType": 1,
+     "lines": [
+      {
+       "start": 0,
+       "len": 9,
+       "text": "视频：音量 25%",
+       "x": 67.2,
+       "y": 33.6,
+       "w": 205.88,
+       "h": 33.6
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "name": "test-video",
+     "type": 16,
+     "x": 240.0,
+     "y": 120.0,
+     "w": 480.0,
+     "h": 270.0,
+     "rot": 0.0,
+     "visible": true,
+     "autoShapeType": 1
+    }
+   ],
+   "effects": [
+    {
+     "index": 0,
+     "type": 0,
+     "exit": false,
+     "trigger": 2,
+     "dur": 0,
+     "delay": 0,
+     "shapeId": null,
+     "paragraph": 0
+    }
+   ],
+   "triggerHidden": [
+    3
+   ],
+   "steps": 0,
+   "keptSlideshow": false,
+   "approxSteps": false
+  },
+  {
+   "index": 2,
+   "hidden": false,
+   "shapes": [
+    {
+     "id": 2,
+     "name": "TextBox 1",
+     "type": 17,
+     "x": 60.0,
+     "y": 60.0,
+     "w": 700.0,
+     "h": 60.0,
+     "rot": 0.0,
+     "visible": true,
+     "autoShapeType": 1,
+     "lines": [
+      {
+       "start": 0,
+       "len": 5,
+       "text": "音频：静音",
+       "x": 67.2,
+       "y": 63.6,
+       "w": 140.005,
+       "h": 33.6
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "name": "tone",
+     "type": 16,
+     "x": 400.0,
+     "y": 240.0,
+     "w": 48.0,
+     "h": 48.0,
+     "rot": 0.0,
+     "visible": true,
+     "autoShapeType": 1
+    }
+   ],
+   "effects": [
+    {
+     "index": 0,
+     "type": 0,
+     "exit": false,
+     "trigger": 2,
+     "dur": 0,
+     "delay": 0,
+     "shapeId": null,
+     "paragraph": 0
+    }
+   ],
+   "triggerHidden": [
+    3
+   ],
+   "steps": 0,
+   "keptSlideshow": false,
+   "approxSteps": false
+  }
+ ],
+ "ok": true
+}

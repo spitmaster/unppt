@@ -164,6 +164,32 @@ def main():
         st.wait_for_timeout(300)
         sv = st.evaluate(sv_js)
         check(not sv[0] and abs(sv[1] - 2.5) < 0.2, f"视频暂停、拖进度同步：老师 {last.get('media')} 学生 {sv}")
+        # 音量不同步：老师在控制条上调音量、静音不发 change，学生的音量不变
+        vol_js = "(() => { const v = document.querySelector('video'); return [v.volume, v.muted]; })()"
+        center = "(sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.y, r.height]; }"
+        sv0 = st.evaluate(vol_js)
+        t.evaluate("window.__last = null")
+        c = t.evaluate(center, "[data-link=media]")
+        t.mouse.move(c[0], c[1])
+        t.wait_for_timeout(300)
+        c = t.evaluate(center, ".unppt-vol button")
+        t.mouse.move(c[0], c[1], steps=8)
+        t.wait_for_timeout(200)
+        r = t.evaluate(center, ".unppt-vpop input")
+        t.mouse.click(r[0], r[2] + r[3] * 0.8)
+        t.mouse.click(c[0], c[1])
+        t.wait_for_timeout(300)
+        tv = t.evaluate(vol_js)
+        st.evaluate("(s) => window.unppt.sync(s)", t.evaluate("window.unppt.getState()"))
+        st.wait_for_timeout(200)
+        sv1 = st.evaluate(vol_js)
+        check(tv[1] and tv[0] < 0.5 and t.evaluate("window.__last") is None and sv1 == sv0 and not sv1[1],
+              f"音量不同步：老师调到 {tv} 不发 change，学生仍是 {sv1}")
+        # 观看模式：控制条不出现，学生调不了音量
+        c = st.evaluate(center, "[data-link=media]")
+        st.mouse.move(c[0], c[1])
+        st.wait_for_timeout(300)
+        check(st.evaluate("getComputedStyle(document.querySelector('.unppt-mbar')).display") == "none", "观看模式：鼠标移到视频上不出现控制条")
 
         # ---------------- 外部链接：新标签页打开，播放器页面不跳走；links=0 时只发事件
         links = convert("links", "links")
