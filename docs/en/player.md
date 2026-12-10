@@ -43,7 +43,7 @@ flowchart TD
   paged["paged.ts<br/>loads each slide on demand"]
   core["core/player.ts<br/>Player class: current slide and step, showing slides, events, links"]
   auto["core/autoplay.ts<br/>automatic advance by timings"]
-  live["core/live.ts<br/>trigger progress, blank screen, media state (live sync)"]
+  live["core/live.ts<br/>trigger progress, blank screen, media state (live sync)<br/>media-follow.ts makes viewer media follow the presenter"]
   anim["anim/engine.ts<br/>animation engine"]
   effects["anim/effects/*<br/>entrance and exit effects (extension point)"]
   trans["transitions/*<br/>slide transitions (extension point)"]
@@ -78,6 +78,7 @@ Each file does one job. `core/player.ts` is the "conductor": it does not draw an
 | `core/player.ts` | The `Player` class: navigation state, showing slides, events, following links |
 | `core/autoplay.ts` | Automatic advance by "advance after" timings |
 | `core/live.ts` | The parts of live-class sync beyond "slide and step" |
+| `core/media-follow.ts` | Live-class viewer: makes audio/video follow the presenter's state (speed adjustment, jump only on large drift) |
 | `core/emitter.ts` | A small event emitter (`on` / `off` / `emit`; listening to `'*'` receives every event) |
 | `anim/engine.ts` | Animation engine: play a group of actions, apply a group instantly, jump running animations to the end |
 | `anim/effects/` | One file per entrance / exit effect |
@@ -90,6 +91,7 @@ Each file does one job. `core/player.ts` is the "conductor": it does not draw an
 | `ui/controls.ts` | Bottom-right nav buttons and page counter (shown on hover) |
 | `ui/blank-screen.ts` | Black / white screen |
 | `ui/media-bar.ts` | Audio/video control bar |
+| `ui/media-status.ts` | Media status display in watch mode (read-only progress, pause icon, spinner, mute icon) |
 | `bridge.ts` | External control protocol |
 | `host.ts` | A helper class `UnpptFrame` for the **host page** (it does not run inside the player) |
 | `css.ts` | The player's own styles, injected once |
@@ -622,7 +624,11 @@ External media files in `media/` should be served by a server that supports HTTP
 
 `ui/media-bar.ts`: when the mouse is over a video or an audio icon, a control bar appears below it (play/pause, seek slider, `current / total` time); on touch screens, tap to show it. Clicks on the bar never advance; trimmed media can only be dragged within the trimmed range.
 
-The rightmost item on the bar is a speaker button: clicking it toggles mute; hovering it (tapping it on touch screens) pops up a vertical volume slider right above it (below it when there is no room above). Dragging changes the volume of this one media element only; dragging to 0 equals mute, and dragging up while muted unmutes. Browsers that do not let pages set the volume (Safari on iOS and similar) only get the speaker button, without the slider. Volume is each viewer's own setting: no `change` event is sent and it is not synced to watchers in a live class; leaving the slide and coming back restores the initial volume set in PowerPoint.
+The rightmost item on the bar is a speaker button: clicking it toggles mute; hovering it (tapping it on touch screens) pops up a vertical volume slider right above it (below it when there is no room above). Dragging changes the volume of this one media element only; dragging to 0 equals mute, and dragging up while muted unmutes. Browsers that do not let pages set the volume (Safari on iOS and similar) only get the speaker button, without the slider. In a live class this is the class volume: changing volume or mute sends a `change` event and is synced to watchers (who cannot change it themselves; they use the device volume); leaving the slide and coming back restores the initial volume set in PowerPoint.
+
+Watch mode has no control bar; it shows a read-only status display instead (`ui/media-status.ts`): a thin progress line and the time on hover, a pause icon while the presenter has paused, a spinner while buffering, and a mute icon when muted or when sound is blocked by the browser. None of it is shown with `?ui=0`.
+
+When the browser refuses to play sound without a click, media plays muted and a `soundblocked` event is sent; a click inside the player (or `enableSound` sent by the host in a user click) restores the sound.
 
 ### 12.3 Animation and transition sounds
 
@@ -647,7 +653,7 @@ The rightmost item on the bar is a speaker button: clicking it toggles mute; hov
 | Links, triggers, media bar | Clickable | Not clickable |
 | Automatic timed advance | Yes | No |
 
-Live-class usage: the teacher uses present mode and sends the state of every `change` event through your own messaging; students use watch mode and call `sync(state)` on each message. See [Embedding and external control](embedding.md).
+Live-class usage: the teacher uses present mode and sends the state of every `change` event through your own messaging; students use watch mode and call `sync(state)` on each message. Play, pause, position, volume and mute of audio/video are synced too, and watchers cannot operate them. See section 8 of [Embedding and external control](embedding.md).
 
 ---
 
@@ -661,7 +667,7 @@ Live-class usage: the teacher uses present mode and sends the state of every `ch
 | iframe parent page (cross-domain OK) | `iframe.contentWindow.postMessage({ unppt: 1, id: 7, cmd: 'goto', args: { slide: 3 } }, '*')` | Reply `{ unppt: 1, re: 7, ok: true, result }`, event `{ unppt: 1, event: 'change', data }` |
 | Native app WebView | `window.unppt.handle('<JSON string>')` | The player calls `window.webkit.messageHandlers.unppt` (iOS), `window.UnpptNative.postMessage` (Android), `window.ReactNativeWebView.postMessage` (React Native) |
 
-Commands: `next`, `prev`, `goto`, `sync`, `getState`. Events: `ready`, `change`, `end`, `link`.
+Commands: `next`, `prev`, `goto`, `sync`, `getState`, `setClock`, `enableSound`. Events: `ready`, `change`, `end`, `link`, `soundblocked`.
 
 A complete round trip through an iframe:
 

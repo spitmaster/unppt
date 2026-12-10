@@ -137,6 +137,8 @@ export class MediaFollower {
         if (!this.retry) { this.targets.delete(el); continue; }
         if ((el.loop || want < end - 0.3) && now - t.retriedAt > 1000) {
           t.retriedAt = now;
+          t.fresh = true;
+          t.quietUntil = now + 500;
           try { if (Math.abs(a.currentTime - want) > DRIFT_SMALL) a.currentTime = want; playMedia(el); } catch { /* 忽略 */ }
         }
         continue;

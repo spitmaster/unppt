@@ -130,6 +130,8 @@ Join several parameters with `&`, e.g. `index.html?ui=0&slide=2&origin=https://a
 | `goto` | `{ slide, step }` | **Deterministic jump**: show the final state of the target slide and step directly, without transitions or animations, independent of what was played before | new state |
 | `sync` | a whole state (fields of `PlayerState`) | Make a watcher catch up with the presenter: animate if the target is exactly the next step, otherwise jump (section 8) | new state |
 | `getState` | none | Read the current state | current state |
+| `setClock` | `{ offset }` | Align the clock: `offset` = server time − local `Date.now()` (ms); without `offset` it is cleared (section 8.4) | state |
+| `enableSound` | none | Restore sound after the browser blocked it; send it right inside the handler of a user click (section 8.4) | state |
 
 An unknown command fails: `ok: false`, with the reason in `error`.
 
@@ -138,9 +140,10 @@ An unknown command fails: `ok: false`, with the reason in `error`.
 | Event `event` | When it is sent | Data `data` |
 |---|---|---|
 | `ready` | The player has started (sent only through the iframe / native channels) | state |
-| `change` | After changing slide, advancing a step, clicking a trigger, black/white screen, audio/video play/pause/seek | state |
+| `change` | After changing slide, advancing a step, clicking a trigger, black/white screen, audio/video play/pause/seek/volume/mute/buffering; every 3 seconds while media is playing | state |
 | `end` | Already at the last step of the last slide and `next` is called again (not sent when the show loops) | state |
 | `link` | An external URL in the deck was clicked | state + `url` |
+| `soundblocked` | Sound was blocked by the browser and playback switched to muted; sent again if still blocked after `enableSound` (section 8.4) | state |
 
 ### 5.3 State: `PlayerState`
 
@@ -154,6 +157,8 @@ classDiagram
     string blank
     object triggers
     array media
+    string sid
+    number seq
   }
   class BridgeCommand {
     number unppt
@@ -185,14 +190,15 @@ classDiagram
 | | `stepCount` | Number of clicks in the current slide's main sequence, trigger animations excluded |
 | | `blank` (optional) | Color of the black / white screen; absent while a slide is shown |
 | | `triggers` (optional) | For each trigger on this slide, how many groups have been played, `{ shapeId: groups }`; only triggers that were clicked |
-| | `media` (optional) | Audio/video played on this slide: `[{ uid, playing, time }]`, `time` in seconds |
+| | `media` (optional) | Audio/video on this slide that was played or had its volume / mute changed; fields in section 8.4 |
+| | `sid` / `seq` | Session id (random, generated when the player starts) and sequence number (plus one per event); `sync` drops older states of the same `sid` |
 | `BridgeCommand` | `unppt` | Always `1` |
 | | `id` (optional) | Number or string; the reply's `re` will equal it |
-| | `cmd` | `next` / `prev` / `goto` / `sync` / `getState` |
-| | `args` (optional) | `goto` uses `slide`, `step`; `sync` carries a whole state |
+| | `cmd` | `next` / `prev` / `goto` / `sync` / `getState` / `setClock` / `enableSound` |
+| | `args` (optional) | `goto` uses `slide`, `step`; `sync` carries a whole state; `setClock` uses `offset` |
 | `BridgeReply` | `unppt`, `re`, `ok` | `re` equals the command's `id` (0 if no `id` was given); `ok` tells success |
 | | `result` / `error` | New state on success; reason on failure |
-| `BridgeEvent` | `unppt`, `event`, `data` | `event` is `ready` / `change` / `end` / `link`; for `link`, `data` also has `url` |
+| `BridgeEvent` | `unppt`, `event`, `data` | `event` is `ready` / `change` / `end` / `link` / `soundblocked`; for `link`, `data` also has `url` |
 
 A real state example:
 
@@ -362,8 +368,7 @@ classDiagram
 - `on(event, fn)` returns a function that removes the listener; `destroy()` removes listeners and fails all pending commands;
 - `targetOrigin`: the origin of the player page, default `'*'`; **set a concrete domain in production**;
 - A command fails if there is no reply within 10 seconds (the error message means "player did not respond");
-- The TypeScript type of `on` only lists `'ready' | 'change' | 'end'`; the `link` event is delivered at runtime too (in plain JS just write `on('link', fn)`);
-- It has **no** `sync` method; for live-class sync send the postMessage directly (section 8).
+- It has `sync(state)`, `setClock(offset)` and `enableSound()`, matching the commands of the same names; `on` can listen to `ready`, `change`, `end`, `link`, `soundblocked`.
 
 Complete example (`examples/iframe-host.html` is a demo page built the same way; it uses `import { UnpptFrame } from './host.js'`, so copy the built `host.js` into `examples/` first, then open it with `?src=<deck URL>`):
 
@@ -524,7 +529,8 @@ Scenario: a teacher and students watch the same deck; when the teacher advances,
 |---|---|---|
 | How to open | `index.html` or `?mode=present` | `index.html?mode=watch` |
 | Click, keyboard, touch navigation | yes | ignored |
-| Navigation buttons, media control bar | shown | no buttons; control bar ignored |
+| Navigation buttons | shown | none |
+| Audio and video | control bar: play/pause, seek, volume | cannot be operated, follow the presenter; read-only status display only (section 8.4) |
 | Hyperlinks, triggers | clickable | ignored |
 | Auto-advance by timings | per deck settings | never |
 | JS API | available | available (the only way to drive it) |
@@ -553,7 +559,7 @@ The rules of `sync` (the `sync` method in `packages/player/src/core/player.ts`):
 - The target is exactly the **next step**, or the current slide is finished and the target is the **start of the next slide**: animations and transitions play, as if clicked locally;
 - Slide and step are the **same** as now: no navigation, only the extra parts below are aligned (receiving the same message twice is harmless);
 - Any other case (student joins midway, reconnects, lost a few messages): jump straight to the target's final state;
-- The extra parts of the state are aligned too: `blank` (black/white screen), `triggers` (how many groups each trigger has played), `media` (whether audio/video is playing and its current time; the position is only changed if it differs by more than **1.5 seconds**, so network delay does not cause jitter). Volume and mute are not synced: they belong to each viewer's own device, and adjusting them on the presenter side sends no `change`.
+- The extra parts of the state are aligned too: `blank` (black/white screen), `triggers` (how many groups each trigger has played), `media` (play/pause, position, volume and mute of audio/video, see section 8.4).
 
 ```mermaid
 flowchart TD
@@ -619,8 +625,85 @@ flowchart TD
 Practical advice:
 
 - **New student joins / reconnects**: wait for the student side's `ready`, then send one `sync` with the teacher's **latest** state;
-- **Autoplay restrictions**: the student's browser may block sound that starts without a click; let the student click once in your page first (e.g. an "Enter classroom" button);
+- **Autoplay restrictions**: the student's browser may block sound that starts without a click; the player then sends a `soundblocked` event, handle it as in section 8.4. The simplest way is to have the student click once before entering (e.g. an "Enter classroom" button);
 - The repository's `tools/check-live.py` checks this behaviour automatically in a browser: watch mode has no navigation buttons, clicks and keys do not navigate, both sides show the same slide after sync, black screen / triggers / media states match, and a student joining midway is aligned.
+
+### 8.4 Audio and video sync
+
+In watch mode, play, pause, position, volume and mute of audio and video all follow the teacher; students cannot operate them (to change loudness they use the device volume). The volume and mute the teacher sets on the control bar are the **class volume** and are synced to every student. Whether media can be operated depends on the mode, not on who the person is: open the deck in present mode for after-class review and seeking and volume work as usual.
+
+Your program still does the same one thing: pass each `change` to `sync` unchanged. Three more things are worth doing:
+
+| What | How | If you skip it |
+|---|---|---|
+| Align the clocks | On each side compute "server time − local `Date.now()`" in milliseconds and send the `setClock` command with `{ offset }` (when you host the player yourself you can pass `now` to `mount` instead, a function returning server time in milliseconds) | The student position lags the teacher by the network delay; nothing else changes |
+| Relay heartbeats | While media is playing the teacher sends a `change` every 3 seconds; relay it like any other `change` | A student that stalled cannot catch up |
+| Handle "sound blocked" | See below | Students get picture without sound |
+
+You do not need to care about message order: the state carries a session id `sid` and a sequence number `seq`, and the student drops late, older messages. When the teacher reloads the page `sid` changes and students accept the new states.
+
+`media` in the state lists the audio/video on this slide that has been played, or whose volume / mute was changed. Each item:
+
+| Field | Meaning |
+|---|---|
+| `uid` | Id of the shape it belongs to |
+| `playing` | Whether it is playing |
+| `time` | Current position (seconds, time inside the media file, trimming not subtracted) |
+| `duration` | Playable length (seconds, after trimming); absent until the browser knows the duration |
+| `start` | Seconds trimmed from the beginning; absent when not trimmed. Progress = (`time` − `start`) / `duration` |
+| `volume` | Class volume (0~1) |
+| `muted` | `true` when the class is muted |
+| `at` | When `time` was read (milliseconds, aligned clock); only present when a clock was given and the media is playing |
+| `buffering` | `true` when the side that produced this state is buffering |
+| `blocked` | `true` when sound is blocked by the browser on the side that produced this state |
+
+How a student follows (`packages/player/src/core/media-follow.ts`): every 0.25 seconds it compares its own position with where the teacher should be right now.
+
+| Difference | Action |
+|---|---|
+| Under 0.3 s | Nothing |
+| 0.3 ~ 2 s | Play 8% faster or slower to catch up (pitch is preserved); back to normal speed once within 0.08 s |
+| Over 2 s | Jump there |
+
+After the student's own stall it catches up by the same rules; when the teacher pauses the student stops at the same position; while the teacher itself is buffering the student waits.
+
+**Sound blocked**: browsers may refuse to play sound without a click. The student then plays muted (in Chrome, audio is not allowed to play even muted, so it waits at the right position), sends a `soundblocked` event, and the item in the state has `blocked: true`. The host does four things:
+
+1. add `allow="autoplay"` to a cross-origin iframe;
+2. on `soundblocked`, show a "Click to enable sound" prompt;
+3. in the handler of that click, send the `enableSound` command **immediately** (do not await anything else first, or the browser no longer counts the click);
+4. if another `soundblocked` arrives afterwards, the browser does not count a click on the host page: ask the user to click the deck itself. While sound is blocked, a click anywhere on the deck restores it (in watch mode this is the only thing a click does).
+
+```html
+<iframe id="student" src="index.html?mode=watch" allow="autoplay"></iframe>
+<button id="unmute" hidden>Click to enable sound</button>
+<script>
+  const student = document.getElementById('student'), unmute = document.getElementById('unmute');
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.unppt !== 1 || e.source !== student.contentWindow) return;
+    if (d.event === 'soundblocked') unmute.hidden = false;
+    if (d.event === 'change' && !(d.data.media || []).some((m) => m.blocked)) unmute.hidden = true;
+  });
+  // must be sent right inside the click handler
+  unmute.onclick = () => student.contentWindow.postMessage({ unppt: 1, cmd: 'enableSound' }, '*');
+</script>
+```
+
+Measured: Chrome and Firefox both count the host-page click for a cross-origin iframe with `allow="autoplay"`; Safari was not tested. Native app WebViews usually allow playback without a gesture in their configuration (Android `setMediaPlaybackRequiresUserGesture(false)`, iOS `mediaTypesRequiringUserActionForPlayback = []`) and are not blocked.
+
+**Status display in watch mode** (read-only, clicks do nothing):
+
+| Shown | When |
+|---|---|
+| A thin progress line and "current / total" time | The mouse is over a video or an audio icon (tap on touch screens); hidden after it leaves |
+| Pause icon in the middle | The teacher paused |
+| Spinner in the middle | It should be playing but is not advancing: the student is buffering, or the teacher is |
+| Mute icon at the top right | The teacher muted, or sound is blocked by the browser |
+
+With `?ui=0` none of these are shown and you draw them yourself from the state (`duration`, `volume`, `muted`, `buffering`, `blocked` exist for this; `change` is not sent every frame, so poll `getState` when drawing progress).
+
+Limits: Safari on iOS and similar do not let pages set the volume, so only mute is synced there and volume levels have no effect; cross-slide background music is not in `media` and is played by each side's own animation timeline.
 
 ---
 
@@ -654,4 +737,4 @@ flowchart LR
 | `window.unppt` is `undefined` | The host page does not have it; it lives in the **player page**. Across an iframe use postMessage. |
 | Slide number off by one | `slide` and `step` in the API start from 0; add 1 when showing them to users. |
 | No animation after `goto` | By design: `goto` shows the final state directly. Use `next` for animation. |
-| No sound on the student side | Browser autoplay restriction; have the student click the page once. |
+| No sound on the student side | Browser autoplay restriction: on the `soundblocked` event ask the student to click, and send `enableSound` in that click (section 8.4). |

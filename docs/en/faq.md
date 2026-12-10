@@ -223,7 +223,7 @@ This table is based on the modules implemented in the code (detailed rules are i
 | Images | PNG, JPEG, GIF, BMP, TIFF, EMF, WMF, SVG; cropping, recolouring, transparent colour, EXIF orientation |
 | Equations, ink | The fallback image PowerPoint stores in the file is shown |
 | Embedded objects (OLE) | The preview image PowerPoint stores is shown |
-| Audio, video | Poster frame, playback control bar (with volume and mute), initial volume, trimming, fade in/out, full-screen playback, animation sounds and transition sounds |
+| Audio, video | Poster frame, playback control bar (with volume and mute), initial volume, synced position and class volume in live classes, trimming, fade in/out, full-screen playback, animation sounds and transition sounds |
 | Animations | Entrance, exit, emphasis and motion-path animations, triggers, timed auto-play |
 | Slide transitions | Fade, push, wipe, split, blinds, checkerboard, dissolve, Morph and more — over twenty kinds |
 | Slide show | Hidden slides, automatic advance timings, looping, hyperlinks and action buttons, B / W black and white screens, typing a slide number to jump |

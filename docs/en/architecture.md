@@ -378,7 +378,7 @@ flowchart TB
   entry["player.ts entry<br/>exports mount / Player / installBridge, starts automatically on page load"]
   boot["boot.ts<br/>reads data from the HTML, paged.ts loads on demand"]
   bridge["bridge.ts<br/>window.unppt, postMessage, native WebView"]
-  core["core/player.ts<br/>slide state, events, hyperlinks<br/>autoplay.ts timed show, live.ts live sync"]
+  core["core/player.ts<br/>slide state, events, hyperlinks<br/>autoplay.ts timed show, live.ts live sync, media-follow.ts viewer media following"]
   engine["anim/engine.ts<br/>plays animations"]
   effects["anim/effects/<br/>entrance and exit effects"]
   trans["transitions/<br/>slide transition effects"]

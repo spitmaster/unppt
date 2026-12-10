@@ -615,9 +615,9 @@ The message types for external control are also defined in `@unppt/format`:
 | Type | Direction | Shape |
 |---|---|---|
 | `PlayerState` | — | `{ slide, step, slideCount, stepCount, blank?, triggers?, media? }` |
-| `BridgeCommand` | host → player | `{ unppt: 1, id?, cmd: 'next' \| 'prev' \| 'goto' \| 'sync' \| 'getState', args? }` |
+| `BridgeCommand` | host → player | `{ unppt: 1, id?, cmd: 'next' \| 'prev' \| 'goto' \| 'sync' \| 'getState' \| 'setClock' \| 'enableSound', args? }` |
 | `BridgeReply` | player → host | `{ unppt: 1, re, ok, result?, error? }` |
-| `BridgeEvent` | player → host | `{ unppt: 1, event: 'ready' \| 'change' \| 'end' \| 'link', data }` (`data` of `link` also has `url`) |
+| `BridgeEvent` | player → host | `{ unppt: 1, event: 'ready' \| 'change' \| 'end' \| 'link' \| 'soundblocked', data }` (`data` of `link` also has `url`) |
 
 How to use them: see [Embedding and external control](embedding.md).
 

@@ -378,7 +378,7 @@ flowchart TB
   entry["player.ts 入口<br/>导出 mount / Player / installBridge，页面加载后自动启动"]
   boot["boot.ts<br/>从 HTML 读数据；paged.ts 按需加载"]
   bridge["bridge.ts<br/>window.unppt、postMessage、原生 WebView"]
-  core["core/player.ts<br/>翻页状态、事件、超链接<br/>autoplay.ts 自动放映、live.ts 直播同步"]
+  core["core/player.ts<br/>翻页状态、事件、超链接<br/>autoplay.ts 自动放映、live.ts 直播同步、media-follow.ts 观看端音视频跟随"]
   engine["anim/engine.ts<br/>播放动画"]
   effects["anim/effects/<br/>进入、退出效果"]
   trans["transitions/<br/>页面切换效果"]

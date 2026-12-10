@@ -43,7 +43,7 @@ flowchart TD
   paged["paged.ts<br/>按需加载每页数据"]
   core["core/player.ts<br/>Player 类：第几页第几步、显示页面、事件、超链接"]
   auto["core/autoplay.ts<br/>按计时自动放映"]
-  live["core/live.ts<br/>触发器进度、黑屏、音视频状态（直播同步）"]
+  live["core/live.ts<br/>触发器进度、黑屏、音视频状态（直播同步）<br/>media-follow.ts 观看端的音视频跟着演绎端走"]
   anim["anim/engine.ts<br/>动画引擎"]
   effects["anim/effects/*<br/>进入/退出效果（扩展点）"]
   trans["transitions/*<br/>页面切换效果（扩展点）"]
@@ -78,6 +78,7 @@ flowchart TD
 | `core/player.ts` | `Player` 类：翻页状态、显示页面、发事件、跟随超链接 |
 | `core/autoplay.ts` | 按"自动换片时间"自动放映 |
 | `core/live.ts` | 直播课同步里"页和步"以外的状态 |
+| `core/media-follow.ts` | 直播课观看端：让音视频跟着演绎端的状态走（调速追赶，大偏差才跳） |
 | `core/emitter.ts` | 简单的事件收发（`on` / `off` / `emit`，监听 `'*'` 收到所有事件） |
 | `anim/engine.ts` | 动画引擎：播一组动作、瞬间应用一组动作、把正在播的动画跳到结束 |
 | `anim/effects/` | 每种进入/退出效果一个文件 |
@@ -90,6 +91,7 @@ flowchart TD
 | `ui/controls.ts` | 右下角的翻页按钮和页码（鼠标移上去才显示） |
 | `ui/blank-screen.ts` | 黑屏 / 白屏 |
 | `ui/media-bar.ts` | 音视频控制条 |
+| `ui/media-status.ts` | 观看模式的音视频状态显示（只读的进度、暂停图标、转圈、静音图标） |
 | `bridge.ts` | 外部控制协议 |
 | `host.ts` | 给**宿主页面**用的小工具类 `UnpptFrame`（不在播放器里运行） |
 | `css.ts` | 播放器自己的样式，只注入一次 |
@@ -620,7 +622,11 @@ flowchart TD
 
 `ui/media-bar.ts`：鼠标移到视频或音频图标上时，在它下方出现控制条（播放/暂停、进度条、`当前时间 / 总时长`）；触屏上点一下出现。点在控制条上不会翻页；剪裁过的媒体只在剪裁范围里拖动。
 
-控制条最右边是喇叭按钮：点它切换静音；鼠标移到它上面（触屏上点一下）在正上方弹出竖向的音量滑块（上方放不下时弹在下方），拖动只改这一个音视频的音量；拖到 0 等于静音，静音时往上拖就恢复出声。不允许网页调音量的浏览器（iOS 上的 Safari 等）只有喇叭按钮，不弹滑块。音量是每个观看者自己的设置：不发 `change` 事件，直播课里不同步给观看端；离开这一页再回来会回到 PowerPoint 里设的初始音量。
+控制条最右边是喇叭按钮：点它切换静音；鼠标移到它上面（触屏上点一下）在正上方弹出竖向的音量滑块（上方放不下时弹在下方），拖动只改这一个音视频的音量；拖到 0 等于静音，静音时往上拖就恢复出声。不允许网页调音量的浏览器（iOS 上的 Safari 等）只有喇叭按钮，不弹滑块。直播课里这是课堂音量：调音量、静音会发 `change` 事件，同步给观看端（观看端自己不能调，想调响度用设备音量）；离开这一页再回来会回到 PowerPoint 里设的初始音量。
+
+观看模式没有控制条，换成只读的状态显示（`ui/media-status.ts`）：鼠标移上去出现一条细的进度线和时间；演绎端暂停时显示暂停图标，缓冲时显示转圈，静音或声音被浏览器拦截时显示静音图标。`?ui=0` 时都不显示。
+
+浏览器不让没有点击就出声时，音视频先静音播放并发 `soundblocked` 事件；在播放器里点一下（或宿主在用户点击时发 `enableSound`）恢复出声。
 
 ### 12.3 动画声音和切换声音
 
@@ -645,7 +651,7 @@ flowchart TD
 | 超链接、触发器、控制条 | 能点 | 不能点 |
 | 按计时自动放映 | 会 | 不会 |
 
-直播课的用法：老师端用演绎模式，每次 `change` 事件把状态通过你自己的 IM 发出去；学生端用观看模式，收到状态就调用 `sync(状态)`。详见 [嵌入与外部控制](embedding.md)。
+直播课的用法：老师端用演绎模式，每次 `change` 事件把状态通过你自己的 IM 发出去；学生端用观看模式，收到状态就调用 `sync(状态)`。音视频的播放、暂停、进度、音量、静音也跟着同步，观看端不能操作。详见 [嵌入与外部控制](embedding.md) 第 8 节。
 
 ---
 
@@ -659,7 +665,7 @@ flowchart TD
 | iframe 的父页面（可跨域） | `iframe.contentWindow.postMessage({ unppt: 1, id: 7, cmd: 'goto', args: { slide: 3 } }, '*')` | 回复 `{ unppt: 1, re: 7, ok: true, result }`，事件 `{ unppt: 1, event: 'change', data }` |
 | 原生 App 的 WebView | `window.unppt.handle('<JSON 字符串>')` | 播放器调用 `window.webkit.messageHandlers.unppt`（iOS）、`window.UnpptNative.postMessage`（Android）、`window.ReactNativeWebView.postMessage`（React Native） |
 
-指令：`next`、`prev`、`goto`、`sync`、`getState`。事件：`ready`、`change`、`end`、`link`。
+指令：`next`、`prev`、`goto`、`sync`、`getState`、`setClock`、`enableSound`。事件：`ready`、`change`、`end`、`link`、`soundblocked`。
 
 一次 iframe 控制的完整过程：
 

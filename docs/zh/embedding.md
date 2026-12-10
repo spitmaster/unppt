@@ -130,6 +130,8 @@ unppt 课件.pptx --output paged      # 得到 课件/ 目录，入口 课件/in
 | `goto` | `{ slide, step }` | **确定性跳转**：直接显示目标页、目标步的最终状态，不播切换和动画，不依赖之前播过什么 | 新状态 |
 | `sync` | 整个状态（`PlayerState` 的各项） | 观看端跟上演绎端：正好是下一步时播动画，否则直接跳（第 8 节） | 新状态 |
 | `getState` | 无 | 读当前状态 | 当前状态 |
+| `setClock` | `{ offset }` | 对齐时钟：`offset` = 服务器时间 − 本机 `Date.now()`（毫秒），不带 `offset` 是取消（8.4 节） | 状态 |
+| `enableSound` | 无 | 声音被浏览器拦截后恢复出声，要在用户点击的处理函数里立刻发（8.4 节） | 状态 |
 
 不认识的指令会返回失败：`ok: false`，`error` 里写原因。
 
@@ -138,9 +140,10 @@ unppt 课件.pptx --output paged      # 得到 课件/ 目录，入口 课件/in
 | 事件 `event` | 什么时候发 | 数据 `data` |
 |---|---|---|
 | `ready` | 播放器启动好（只通过 iframe / 原生通道发） | 状态 |
-| `change` | 翻页、走一步、点触发器、黑屏/白屏、音视频播放/暂停/拖进度之后 | 状态 |
+| `change` | 翻页、走一步、点触发器、黑屏/白屏、音视频播放/暂停/拖进度/调音量/静音/缓冲之后；有音视频在播时每 3 秒再发一次 | 状态 |
 | `end` | 已经在最后一页最后一步，还继续 `next`（循环放映时不发） | 状态 |
 | `link` | 点击了课件里的外部网址 | 状态 + `url` |
+| `soundblocked` | 声音被浏览器拦截、改成静音播放了；`enableSound` 之后仍被拦截会再发一次（8.4 节） | 状态 |
 
 ### 5.3 状态 `PlayerState`
 
@@ -154,6 +157,8 @@ classDiagram
     string blank
     object triggers
     array media
+    string sid
+    number seq
   }
   class BridgeCommand {
     number unppt
@@ -185,14 +190,15 @@ classDiagram
 | | `stepCount` | 当前页主序列的点击次数，不含触发器动画 |
 | | `blank`（可选） | 黑屏 / 白屏的颜色，正常显示幻灯片时没有这一项 |
 | | `triggers`（可选） | 这一页每个触发器已经播到第几组，`{ 形状编号: 组数 }`，点过的才有 |
-| | `media`（可选） | 这一页播放过的音视频：`[{ uid, playing, time }]`，`time` 单位秒 |
+| | `media`（可选） | 这一页播放过的、或者音量 / 静音被调过的音视频，每项的字段见 8.4 节 |
+| | `sid` / `seq` | 会话编号（播放器启动时随机生成）和序号（每发一次事件加一）；`sync` 丢弃同一个 `sid` 下更旧的状态 |
 | `BridgeCommand` | `unppt` | 固定为 `1` |
 | | `id`（可选） | 数字或字符串，回复里的 `re` 会等于它 |
-| | `cmd` | `next` / `prev` / `goto` / `sync` / `getState` |
-| | `args`（可选） | `goto` 用 `slide`、`step`；`sync` 带整个状态 |
+| | `cmd` | `next` / `prev` / `goto` / `sync` / `getState` / `setClock` / `enableSound` |
+| | `args`（可选） | `goto` 用 `slide`、`step`；`sync` 带整个状态；`setClock` 用 `offset` |
 | `BridgeReply` | `unppt`、`re`、`ok` | `re` 等于指令的 `id`（没给 `id` 时是 0）；`ok` 是否成功 |
 | | `result` / `error` | 成功时是新状态；失败时是原因 |
-| `BridgeEvent` | `unppt`、`event`、`data` | `event` 是 `ready` / `change` / `end` / `link`；`link` 的 `data` 额外带 `url` |
+| `BridgeEvent` | `unppt`、`event`、`data` | `event` 是 `ready` / `change` / `end` / `link` / `soundblocked`；`link` 的 `data` 额外带 `url` |
 
 一个真实的状态例子：
 
@@ -360,8 +366,7 @@ classDiagram
 - `on(event, fn)` 返回一个取消监听的函数；`destroy()` 移除监听，未完成的指令全部失败；
 - `targetOrigin`：播放器页面所在的源，默认 `'*'`，**生产环境建议填写具体域名**；
 - 每条指令 10 秒没有回复就失败（错误信息"播放器没有响应"）；
-- `on` 的 TypeScript 类型只列了 `'ready' | 'change' | 'end'`；`link` 事件在运行时也能收到（普通 JS 里直接写 `on('link', fn)` 即可）；
-- 它**没有** `sync` 方法，直播课同步请直接发 postMessage（见第 8 节）。
+- 它有 `sync(状态)`、`setClock(偏移量)`、`enableSound()`，分别对应同名的指令；`on` 能监听 `ready`、`change`、`end`、`link`、`soundblocked`。
 
 完整例子（`examples/iframe-host.html` 是同样思路的演示页；它用 `import { UnpptFrame } from './host.js'`，运行前要先把构建出的 `host.js` 拷到 `examples/` 目录，再用 `?src=课件地址` 打开）：
 
@@ -522,7 +527,8 @@ player.destroy();
 |---|---|---|
 | 打开方式 | `index.html` 或 `?mode=present` | `index.html?mode=watch` |
 | 点击、键盘、触屏翻页 | 可以 | 不响应 |
-| 翻页按钮、音视频控制条 | 有 | 没有按钮，控制条不响应 |
+| 翻页按钮 | 有 | 没有 |
+| 音视频 | 有控制条：播放/暂停、拖进度、调音量 | 不能操作，跟着演绎端；只有只读的状态显示（8.4 节） |
 | 超链接、触发器 | 能点 | 不响应 |
 | 按计时自动换片 | 按课件设置 | 不自动 |
 | JS 接口 | 可以用 | 可以用（唯一的驱动方式） |
@@ -551,7 +557,7 @@ sequenceDiagram
 - 目标正好是**下一步**，或者当前页已经播完、目标是**下一页的开头**：和自己点一样，播动画和切换效果；
 - 页和步都和现在**一样**：不翻页，只对齐下面说的附加部分（重复收到同一条消息没关系）；
 - 其它情况（学生中途进入、掉线重连、丢了几条消息）：直接跳到目标的最终状态；
-- 状态里的附加部分也会对齐：`blank`（黑屏/白屏）、`triggers`（触发器播到第几组）、`media`（音视频是否在播、当前时间；相差超过 **1.5 秒**才拖进度，避免网络延迟导致来回抖动）。音量和静音不同步：那是每个观看者自己设备上的事，演绎端调音量不发 `change`。
+- 状态里的附加部分也会对齐：`blank`（黑屏/白屏）、`triggers`（触发器播到第几组）、`media`（音视频的播放/暂停、进度、音量、静音，见 8.4 节）。
 
 ```mermaid
 flowchart TD
@@ -617,8 +623,85 @@ flowchart TD
 实践建议：
 
 - **新学生进来 / 掉线重连**：等学生端发出 `ready`，再把老师**最新**的状态发一次 `sync`；
-- **自动播放限制**：学生端浏览器可能禁止"没有点击就自动播放声音"，请在你的页面上先让学生点一下（例如"进入课堂"按钮）；
+- **自动播放限制**：学生端浏览器可能禁止"没有点击就自动播放声音"，这时播放器会发 `soundblocked` 事件，按 8.4 节处理；最省事的办法是让学生进课堂前先点一下（例如"进入课堂"按钮）；
 - 仓库的 `tools/check-live.py` 会用浏览器自动检查这些行为：观看模式没有翻页按钮、点击和按键不翻页、同步后两边页码一致、黑屏/触发器/音视频状态一致、学生中途进入能对齐。
+
+### 8.4 音视频同步
+
+观看模式下，音视频的播放、暂停、进度、音量、静音都跟着老师端，学生不能操作（想调响度用设备音量）。老师端在控制条上调的音量和静音是**课堂音量**，会同步给所有学生。能不能操作跟模式走，不跟身份走：课后回看用演绎模式打开，照常可以拖进度、调音量。
+
+你的程序要做的还是那一件事：把 `change` 原样交给 `sync`。另外有三件事值得做：
+
+| 要做的事 | 怎么做 | 不做会怎样 |
+|---|---|---|
+| 对齐时钟 | 两端各自算出"服务器时间 − 本机 `Date.now()`"的毫秒数，发指令 `setClock`，参数 `{ offset }`（自己托管播放器时也可以在 `mount` 里传 `now`，一个返回服务器时间毫秒数的函数） | 学生端的进度比老师慢一个网络延迟；其它不受影响 |
+| 转发心跳 | 老师端有音视频在播时每 3 秒发一次 `change`，和别的 `change` 一样转发 | 中途卡过的学生端追不回来 |
+| 处理"声音被拦截" | 见下面 | 学生端有画面没声音 |
+
+消息的先后顺序不用你管：状态里带着会话编号 `sid` 和序号 `seq`，学生端会丢掉迟到的旧消息；老师刷新页面后 `sid` 会变，学生端照常接受。
+
+状态的 `media` 列出这一页播放过的、或者音量 / 静音被调过的音视频，每一项：
+
+| 字段 | 含义 |
+|---|---|
+| `uid` | 所在形状的编号 |
+| `playing` | 是否在播 |
+| `time` | 当前位置（秒，媒体文件里的时间，不扣剪裁） |
+| `duration` | 能播的总时长（秒，扣掉剪裁）；浏览器还没读到时长时没有 |
+| `start` | 剪裁掉的开头（秒），没剪裁时没有。进度条位置 = (`time` − `start`) / `duration` |
+| `volume` | 课堂音量（0~1） |
+| `muted` | 课堂静音时为 `true` |
+| `at` | 读 `time` 的时刻（毫秒，对齐过的时钟）；只在给了时钟、正在播时有 |
+| `buffering` | 发出这份状态的这一端正在缓冲时为 `true` |
+| `blocked` | 发出这份状态的这一端声音被浏览器拦截时为 `true` |
+
+学生端怎么跟（`packages/player/src/core/media-follow.ts`）：每 0.25 秒把自己的位置和"老师此刻应该在的位置"比一次。
+
+| 相差 | 做什么 |
+|---|---|
+| 不到 0.3 秒 | 不动 |
+| 0.3 ~ 2 秒 | 播放速度调快或调慢 8% 追上（声音不变调），追到 0.08 秒以内恢复原速 |
+| 2 秒以上 | 直接跳过去 |
+
+学生端自己卡了、恢复以后按同样的规则自动追；老师暂停时学生端停在同一个位置；老师端自己在缓冲时学生端停着等。
+
+**声音被拦截**：浏览器可能不让网页在没有点击的情况下出声。这时学生端先静音播放（Chrome 里的音频连静音都不让播，会先停在该在的位置），发 `soundblocked` 事件，状态里这一项带 `blocked: true`。宿主要做四件事：
+
+1. 跨域的 iframe 加上 `allow="autoplay"`；
+2. 收到 `soundblocked` 时提示"点击开启声音"；
+3. 在那次点击的处理函数里**立刻**发 `enableSound` 指令（中间不要等别的异步操作，否则浏览器不认这次点击）；
+4. 如果之后又收到一次 `soundblocked`，说明浏览器不认宿主页面上的点击：请用户点一下课件画面。声音被拦截期间，点课件画面的任何位置都会恢复出声（观看模式下这是点击唯一的作用）。
+
+```html
+<iframe id="student" src="index.html?mode=watch" allow="autoplay"></iframe>
+<button id="unmute" hidden>点击开启声音</button>
+<script>
+  const student = document.getElementById('student'), unmute = document.getElementById('unmute');
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.unppt !== 1 || e.source !== student.contentWindow) return;
+    if (d.event === 'soundblocked') unmute.hidden = false;
+    if (d.event === 'change' && !(d.data.media || []).some((m) => m.blocked)) unmute.hidden = true;
+  });
+  // 要在点击的处理函数里立刻发
+  unmute.onclick = () => student.contentWindow.postMessage({ unppt: 1, cmd: 'enableSound' }, '*');
+</script>
+```
+
+实测 Chrome 和 Firefox 在跨域 iframe 带 `allow="autoplay"` 时都认宿主页面上的这次点击；Safari 没有实测。原生 App 的 WebView 一般在配置里允许无手势播放（Android `setMediaPlaybackRequiresUserGesture(false)`、iOS `mediaTypesRequiringUserActionForPlayback = []`），不会被拦截。
+
+**观看模式的状态显示**（只读，点了没有反应）：
+
+| 显示 | 什么时候 |
+|---|---|
+| 一条细的进度线和"当前时间 / 总时长" | 鼠标移到视频或音频图标上（触屏点一下），移开后隐藏 |
+| 画面中间的暂停图标 | 老师暂停了 |
+| 画面中间的转圈 | 该播但没在往前走：学生端自己在缓冲，或老师端在缓冲 |
+| 右上角的静音图标 | 老师静音了，或者声音被浏览器拦截 |
+
+加了 `?ui=0` 时这些都不显示，由你按状态自己画（`duration`、`volume`、`muted`、`buffering`、`blocked` 就是为这个准备的；`change` 事件不是每一帧都发，画进度时可以定时调 `getState`）。
+
+限制：iOS 上的 Safari 等不允许网页调音量，那里只能同步静音，音量档位不生效；跨页播放的背景音乐不在 `media` 里，由两端各自的动画时间线播放。
 
 ---
 
@@ -652,4 +735,4 @@ flowchart LR
 | `window.unppt` 是 `undefined` | 宿主页面里没有这个对象——它在**播放器页面**里。跨 iframe 请用 postMessage。 |
 | 页码差 1 | 接口里的 `slide`、`step` 都从 0 开始，显示给用户时加 1。 |
 | `goto` 之后没有动画 | 这是设计：`goto` 直接显示最终状态。想要动画请用 `next`。 |
-| 学生端没有声音 | 浏览器自动播放限制，让学生先点一下页面。 |
+| 学生端没有声音 | 浏览器自动播放限制：收到 `soundblocked` 事件后提示学生点一下，并在点击时发 `enableSound`（8.4 节）。 |

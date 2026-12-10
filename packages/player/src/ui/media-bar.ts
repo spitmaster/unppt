@@ -21,7 +21,17 @@ function canSetVolume(doc: Document): boolean {
   } catch { return false; }
 }
 
-const fmt = (s: number) => {
+/** 控制条放在哪里（相对根元素的像素）：媒体下方；下方放不下时放在媒体底部里面（媒体伸出页面底边时贴着页面底边，不能跑到画面外） */
+export function barBox(r: DOMRect, rr: DOMRect): { left: number; top: number; width: number } {
+  const width = Math.max(r.width, 200);
+  const left = Math.min(Math.max(0, r.left - rr.left + (r.width - width) / 2), Math.max(0, rr.width - width));
+  const below = r.bottom - rr.top + 4;
+  const top = below + 30 <= rr.height ? below : Math.max(0, Math.min(r.bottom - rr.top, rr.height) - 34);
+  return { left, top, width };
+}
+
+/** 秒数写成 分:秒 */
+export const fmt = (s: number) => {
   if (!isFinite(s) || s < 0) s = 0;
   const m = Math.floor(s / 60), r = Math.floor(s % 60);
   return `${m}:${r < 10 ? '0' : ''}${r}`;
@@ -144,13 +154,9 @@ export class MediaBar {
     if (!m) return;
     this.cancelHide();
     this.bind(m);
-    const r = target.getBoundingClientRect(), rr = this.root.getBoundingClientRect();
-    const w = Math.max(r.width, 200);
-    const left = Math.min(Math.max(0, r.left - rr.left + (r.width - w) / 2), Math.max(0, rr.width - w));
-    // 放在媒体下方；下方放不下时放在媒体底部里面（媒体伸出页面底边时贴着页面底边，不能跑到画面外）
-    const below = r.bottom - rr.top + 4;
-    const top = below + 30 <= rr.height ? below : Math.max(0, Math.min(r.bottom - rr.top, rr.height) - 34);
-    Object.assign(this.bar.style, { left: `${left}px`, top: `${top}px`, width: `${w}px` });
+    const rr = this.root.getBoundingClientRect();
+    const { left, top, width } = barBox(target.getBoundingClientRect(), rr);
+    Object.assign(this.bar.style, { left: `${left}px`, top: `${top}px`, width: `${width}px` });
     // 音量滑块弹在喇叭按钮正上方；上方放不下、下方放得下时弹在下方
     this.vol.classList.toggle('unppt-down', top < POP_H && top + 30 + POP_H <= rr.height);
     this.bar.classList.add('unppt-show');

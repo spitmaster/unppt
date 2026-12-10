@@ -27,6 +27,15 @@ const CSS = `
 .unppt-vol.unppt-open .unppt-vpop{display:block}
 .unppt-vol.unppt-down .unppt-vpop{bottom:auto;top:100%}
 .unppt-mbar .unppt-vpop input{position:absolute;left:50%;top:50%;width:80px;height:20px;min-width:0;margin:-10px 0 0 -40px;transform:rotate(-90deg)}
+.unppt-mbar.unppt-ro{pointer-events:none}
+.unppt-mline{flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,.35);overflow:hidden}
+.unppt-mline>i{display:block;height:100%;width:0;background:#fff}
+.unppt-mstat{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:4}
+.unppt-mstat>i{position:absolute;display:none;align-items:center;justify-content:center;border-radius:50%;background:rgba(0,0,0,.55);color:#fff}
+.unppt-mstat>i.unppt-show{display:flex}
+.unppt-mstat svg{width:60%;height:60%}
+.unppt-spin svg{animation:unppt-spin 1s linear infinite}
+@keyframes unppt-spin{to{transform:rotate(360deg)}}
 .unppt-ui button{border:0;border-radius:4px;background:rgba(0,0,0,.55);color:#fff;width:34px;height:30px;font-size:16px;cursor:pointer}
 .unppt-ui span{background:rgba(0,0,0,.55);color:#fff;border-radius:4px;padding:8px 10px}
 .unppt-error{color:#fff;font:15px system-ui,sans-serif;padding:24px}

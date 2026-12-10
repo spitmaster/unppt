@@ -615,9 +615,9 @@ PowerPoint 里的 3D 切换等没有对应类型的，转码器会选一个最�
 | 类型 | 方向 | 形状 |
 |---|---|---|
 | `PlayerState` | — | `{ slide, step, slideCount, stepCount, blank?, triggers?, media? }` |
-| `BridgeCommand` | 宿主 → 播放器 | `{ unppt: 1, id?, cmd: 'next' \| 'prev' \| 'goto' \| 'sync' \| 'getState', args? }` |
+| `BridgeCommand` | 宿主 → 播放器 | `{ unppt: 1, id?, cmd: 'next' \| 'prev' \| 'goto' \| 'sync' \| 'getState' \| 'setClock' \| 'enableSound', args? }` |
 | `BridgeReply` | 播放器 → 宿主 | `{ unppt: 1, re, ok, result?, error? }` |
-| `BridgeEvent` | 播放器 → 宿主 | `{ unppt: 1, event: 'ready' \| 'change' \| 'end' \| 'link', data }`（`link` 的 `data` 多一个 `url`） |
+| `BridgeEvent` | 播放器 → 宿主 | `{ unppt: 1, event: 'ready' \| 'change' \| 'end' \| 'link' \| 'soundblocked', data }`（`link` 的 `data` 多一个 `url`） |
 
 怎么用见 [嵌入与外部控制](embedding.md)。
 

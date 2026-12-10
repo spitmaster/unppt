@@ -5,11 +5,14 @@
 """
 from __future__ import annotations
 
+import functools
+import http.server
 import math
 import shutil
 import struct
 import subprocess
 import sys
+import threading
 import wave
 from pathlib import Path
 
@@ -44,6 +47,16 @@ def make_tone(path: Path, seconds: int):
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
         w.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(i * 2 * math.pi * 440 / 8000))) for i in range(8000 * seconds)))
     return path.resolve().as_uri()
+
+
+def serve(folder: Path) -> str:
+    """在本机起一个只服务这个目录的 HTTP 服务（测 iframe 跨域嵌入用），返回它的地址"""
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(folder)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{srv.server_address[1]}"
 
 
 def relay_changes(t, students):
@@ -328,13 +341,76 @@ def main():
         check(sp[3] and abs(tp[1] - sp[1]) < 0.11 and sp[2] == 1, f"老师暂停：学生停在同一个位置（老师 {tp[1]:.2f}，学生 {sp[1]:.2f}）")
         t.close(); st.close()
 
-        # 观看模式的学生端用的还是视频那一页
+        # ---------------- 观看模式的音视频状态显示：只读的进度、暂停图标、转圈、静音图标；学生操作不了
+        t = open_page(b, video + "?mode=present&timings=0")
+        t.evaluate(queue)
         st = open_page(b, video + "?mode=watch")
-        # 观看模式：控制条不出现，学生调不了音量
+        icons = ("(() => Array.from(document.querySelectorAll('.unppt-mstat > i.unppt-show'))"
+                 ".map((e) => e.classList.contains('unppt-spin') ? 'spin' : e.innerHTML.includes('M4 3h3') ? 'pause' : 'mute').sort())()")
+        check(st.evaluate("!document.querySelector('.unppt-mbar button, .unppt-mbar input')") and st.evaluate(icons) == [],
+              "观看模式：没有播放按钮、进度滑块、音量滑块；没播过的视频上不显示图标")
+        st.evaluate("document.querySelector('video').loop = true")  # 课件里的循环播放由动画在两端一起设；这里两端都手工设上
+        t.evaluate("(() => { const v = document.querySelector('video'); v.loop = true; v.play(); })()")
+        t.wait_for_timeout(700)
+        relay_changes(t, [st])
+        st.wait_for_timeout(600)
+        playing_icons = st.evaluate(icons)
         c = st.evaluate(center, "[data-link=media]")
         st.mouse.move(c[0], c[1])
+        st.wait_for_timeout(400)
+        bar = st.evaluate("""(() => { const b = document.querySelector('.unppt-mbar.unppt-ro'), s = getComputedStyle(b);
+          return [s.display, b.querySelector('span').textContent, s.pointerEvents, b.querySelector('.unppt-mline i').getBoundingClientRect().width > 0, getComputedStyle(document.elementFromPoint(%f, %f)).cursor]; })()""" % (c[0], c[1]))
+        s0 = st.evaluate(STATE)
+        st.mouse.click(c[0], c[1])
+        st.keyboard.press("Space")
         st.wait_for_timeout(300)
-        check(st.evaluate("getComputedStyle(document.querySelector('.unppt-mbar')).display") == "none", "观看模式：鼠标移到视频上不出现控制条")
+        check(playing_icons == [] and bar[0] == "flex" and bar[1].endswith("/ 0:04") and bar[2] == "none" and bar[3] and bar[4] != "pointer"
+              and st.evaluate(sv_js)[0] and st.evaluate(STATE) == s0,
+              f"观看模式：播放时没有图标；鼠标移上去出现只读进度 {bar}；点击、按键不暂停不翻页")
+        st.mouse.move(5, 5)
+        st.wait_for_timeout(1500)
+        gone = st.evaluate("getComputedStyle(document.querySelector('.unppt-mbar.unppt-ro')).display")
+        # 老师暂停：暂停图标一直显示
+        t.evaluate("document.querySelector('video').pause()")
+        t.wait_for_timeout(400)
+        relay_changes(t, [st])
+        st.wait_for_timeout(1200)
+        check(gone == "none" and st.evaluate(icons) == ["pause"], f"观看模式：鼠标移开后进度隐藏（{gone}）；老师暂停后一直显示暂停图标 {st.evaluate(icons)}")
+        # 老师静音：静音图标
+        c = t.evaluate(center, "[data-link=media]")
+        t.mouse.move(c[0], c[1])
+        t.wait_for_timeout(300)
+        c = t.evaluate(center, ".unppt-vol button")
+        t.mouse.move(c[0], c[1], steps=8)
+        t.mouse.click(c[0], c[1])
+        t.wait_for_timeout(400)
+        relay_changes(t, [st])
+        st.wait_for_timeout(300)
+        check(st.evaluate(icons) == ["mute", "pause"], f"观看模式：老师静音后显示静音图标 {st.evaluate(icons)}")
+        t.mouse.click(c[0], c[1])
+        t.mouse.move(5, 5)
+        # 学生自己缓冲：转圈（把"已缓冲的数据不够"模拟出来），状态里有 buffering；恢复后消失
+        t.evaluate("document.querySelector('video').play()")
+        t.wait_for_timeout(500)
+        relay_changes(t, [st])
+        st.wait_for_timeout(500)
+        st.evaluate("(() => { const v = document.querySelector('video'); Object.defineProperty(v, 'readyState', { get: () => 1, configurable: true }); v.dispatchEvent(new Event('waiting')); })()")
+        st.wait_for_timeout(600)
+        spin = st.evaluate(icons)
+        buf = st.evaluate("window.unppt.getState()")["media"][0].get("buffering")
+        st.evaluate("(() => { const v = document.querySelector('video'); delete v.readyState; v.dispatchEvent(new Event('playing')); })()")
+        st.wait_for_timeout(300)
+        check(spin == ["spin"] and buf is True and st.evaluate(icons) == [], f"观看模式：自己缓冲时显示转圈 {spin}，状态里 buffering={buf}；恢复后消失 {st.evaluate(icons)}")
+        # ui=0：什么都不显示，状态里有宿主自己画需要的东西
+        st0 = open_page(b, video + "?mode=watch&ui=0")
+        t.evaluate("document.querySelector('video').pause()")
+        t.wait_for_timeout(400)
+        relay_changes(t, [st0])
+        st0.wait_for_timeout(300)
+        m = st0.evaluate("window.unppt.getState()")["media"][0]
+        check(st0.evaluate("!document.querySelector('.unppt-mstat, .unppt-mbar')") and m.get("duration") == 4 and "volume" in m and m["playing"] is False,
+              f"观看模式 ui=0：不显示任何状态，由宿主按状态自己画：{m}")
+        t.close(); st.close(); st0.close()
 
         # ---------------- 外部链接：新标签页打开，播放器页面不跳走；links=0 时只发事件
         links = convert("links", "links")
@@ -362,6 +438,76 @@ def main():
         lp.wait_for_timeout(300)
         check(len(ctx.pages) == 1 and bool(lp.evaluate("window.__url")), f"links=0 不打开、只发 link 事件：{lp.evaluate('window.__url')}")
         ctx.close()
+        b.close()
+
+        # ---------------- 声音被浏览器拦截：换一个不允许"没有点击就出声"的浏览器。
+        # Playwright 的 evaluate 会被浏览器当成用户操作，所以这一段流程由页面自己完成（预先注入的脚本），之后才读结果
+        strict = ({"args": ["--mute-audio", "--autoplay-policy=document-user-activation-required"]} if BROWSER == "chromium"
+                  else {"firefox_user_prefs": {"media.volume_scale": "0.0", "media.autoplay.default": 1, "media.autoplay.blocking_policy": 0}})
+        b = getattr(p, BROWSER).launch(**strict)
+        scenario = """(() => {
+          const run = async () => {
+            const a = document.querySelector('audio');
+            await new Promise((r) => { a.addEventListener('loadedmetadata', r, { once: true }); a.src = new URL('tone60.wav', location.href).href; a.load(); });
+            window.__ev = [];
+            for (const n of ['soundblocked', 'change']) window.unppt.on(n, (s) => window.__ev.push([n, !!(s.media && s.media[0] && s.media[0].blocked)]));
+            window.unppt.sync({ slide: 0, step: 0, media: [{ uid: a.closest('[data-uid]').dataset.uid, playing: true, time: 1, volume: 0.8 }] });
+          };
+          const wait = setInterval(() => { if (window.unppt && document.querySelector('.unppt-slide audio')) { clearInterval(wait); run(); } }, 50);
+        })()"""
+        a_js = "(() => { const a = document.querySelector('audio'); return [!a.paused, a.muted, a.dataset.blocked ?? null, a.currentTime >= 1]; })()"
+        st = b.new_page(viewport={"width": 960, "height": 540})
+        st.add_init_script(scenario)
+        st.goto(audio + "?mode=watch")
+        st.wait_for_timeout(2500)
+        blocked = st.evaluate(a_js)
+        ev = st.evaluate("window.__ev")
+        m = st.evaluate("window.unppt.getState()")["media"][0]
+        # 有的浏览器连静音都不让播（Chrome 里的音频）：先停在该在的位置
+        check(blocked in ([True, True, "1", True], [False, True, "2", True]) and ["soundblocked", True] in ev and m.get("blocked") is True and "muted" not in m,
+              f"声音被拦截：{'改成静音播放' if blocked[0] else '连静音都不让播，先停着'} {blocked}，发了 soundblocked，状态里 blocked={m.get('blocked')}（不算课堂静音）")
+        s0 = st.evaluate(STATE)
+        st.evaluate("window.__ev = []")
+        st.mouse.click(480, 270)
+        st.wait_for_timeout(600)
+        opened = st.evaluate(a_js)
+        ev = st.evaluate("window.__ev")
+        check(opened[:3] == [True, False, None] and st.evaluate(STATE) == s0 and ["change", False] in ev and not any(e[0] == "soundblocked" for e in ev),
+              f"声音被拦截后在课件画面上点一下：恢复出声 {opened}，不翻页，发了 change")
+        st.close()
+        # 宿主页面里用 iframe 跨域嵌入（allow="autoplay"）：宿主页面上的按钮被点击时立刻发 enableSound
+        host = OUT / "host.html"
+        host.write_text("""<!doctype html><meta charset="utf-8"><body style="margin:0">
+<button id="go" style="display:block;width:300px;height:60px;font-size:20px">点击开启声音</button>
+<iframe id="f" src="%s/audio.html?mode=watch" allow="autoplay" style="width:800px;height:450px;border:0"></iframe>
+<script>
+  window.events = [];
+  const f = document.getElementById('f');
+  addEventListener('message', (e) => { const d = e.data; if (d && d.unppt === 1 && d.event) window.events.push(d.event); });
+  document.getElementById('go').addEventListener('click', () => { window.events.push('CLICK'); f.contentWindow.postMessage({ unppt: 1, id: 1, cmd: 'enableSound' }, '*'); });
+</script>""" % serve(OUT), encoding="utf-8")
+        hp = b.new_page(viewport={"width": 960, "height": 600})
+        hp.add_init_script(scenario)
+        hp.goto(serve(OUT) + "/host.html")  # 两个服务端口不同：宿主页面和播放器跨域
+        hp.wait_for_timeout(3000)
+        hp.mouse.click(150, 30)
+        hp.wait_for_timeout(1000)
+        frame = next(f for f in hp.frames if f != hp.main_frame)
+        got = hp.evaluate("window.events")
+        cut = got.index("CLICK") if "CLICK" in got else len(got)
+        before, after = got[:cut], got[cut + 1:]
+        opened = frame.evaluate(a_js)
+        ok_host = opened[:3] == [True, False, None]
+        # 宿主页面上的点击算不算数由浏览器决定：算数就恢复出声；不算数的话仍然静音播着，并再发一次 soundblocked
+        check("soundblocked" in before and "CLICK" in got and (ok_host or (opened[1:3] in ([True, "1"], [True, "2"]) and "soundblocked" in after)),
+              f"iframe 里声音被拦截，宿主收到 {before}；点宿主页面上的按钮发 enableSound 后"
+              f"{'恢复出声' if ok_host else '浏览器不认这次点击，仍然静音播着并再次通知'}：{opened} {after}")
+        if not ok_host:
+            hp.mouse.click(400, 60 + 225)
+            hp.wait_for_timeout(600)
+            opened = frame.evaluate(a_js)
+            check(opened[:3] == [True, False, None], f"iframe 里点一下课件画面：恢复出声 {opened}")
+        hp.close()
         b.close()
     print("\n全部通过" if not failed else f"\n{failed} 项失败")
     sys.exit(1 if failed else 0)

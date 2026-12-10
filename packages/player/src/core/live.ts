@@ -73,6 +73,11 @@ export class LiveState {
     this.follower.reset();
   }
 
+  /** 这个音视频该播但没在往前走（这边在缓冲，或演绎端在缓冲） */
+  waiting(el: HTMLMediaElement): boolean {
+    return this.follower.waiting(el);
+  }
+
   /** 音视频的状态变了：过一小会儿发 change（连续变化时限频，最后一次一定发） */
   private notify() {
     if (this.mediaTimer !== undefined) return;

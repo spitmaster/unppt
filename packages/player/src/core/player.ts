@@ -8,6 +8,7 @@ import { injectCss } from '../css';
 import type { DeckLike } from '../deck';
 import { MediaPlayer, initVolume, mediaCommand, unblockSound } from '../media';
 import { MediaBar } from '../ui/media-bar';
+import { MediaStatus } from '../ui/media-status';
 import { BlankScreen } from '../ui/blank-screen';
 import { runTransition } from '../transitions/transitions';
 import { Controls } from '../ui/controls';
@@ -59,7 +60,9 @@ export class Player {
   private engine: AnimationEngine;
   /** 音视频（含跨页播放的背景音乐） */
   private media: MediaPlayer;
-  private mediaBar: MediaBar;
+  /** 音视频控制条（演绎模式）；观看模式是只读的状态显示（ui: false 时不显示，由宿主自己画） */
+  private mediaBar?: MediaBar;
+  private mediaStatus?: MediaStatus;
   private blankScreen: BlankScreen;
   /** 触发器进度、黑屏、音视频状态（直播课同步，见 live.ts） */
   private live: LiveState;
@@ -99,7 +102,8 @@ export class Player {
       next: () => this.next(),
     }, !watch && opts.timings !== false && deck.show?.useTimings !== false);
     if (opts.ui !== false && !watch) this.controls = new Controls(this.root, () => this.prev(), () => this.next());
-    this.mediaBar = new MediaBar(this.root);
+    if (!watch) this.mediaBar = new MediaBar(this.root);
+    else if (opts.ui !== false) this.mediaStatus = new MediaStatus({ root: this.root, waiting: (el) => this.live.waiting(el) });
     this.blankScreen = new BlankScreen(this.root);
     this.live = new LiveState({
       root: this.root,
@@ -211,6 +215,7 @@ export class Player {
     // 目标页已经显示出来就对齐附加部分，还在加载就等显示以后
     if (this.slideIdx === s && this.data) this.live.apply(extras);
     else this.pendingLive = { slide: s, extras };
+    this.mediaStatus?.refresh();
     return this.getState();
   }
 
@@ -235,7 +240,8 @@ export class Player {
 
   destroy() {
     this.live.destroy();
-    this.mediaBar.destroy();
+    this.mediaBar?.destroy();
+    this.mediaStatus?.destroy();
     this.blankScreen.destroy();
     this.auto.stop();
     this.engine.finishRunning();
@@ -317,6 +323,7 @@ export class Player {
     const snap = (v: number) => Math.round(v * dpr) / dpr;
     const x = snap((w - this.deck.width * scale) / 2), y = snap((h - this.deck.height * scale) / 2);
     this.stage.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
+    this.mediaStatus?.refresh();
     if (this.dpr !== dpr && window.matchMedia) {
       this.dpr = dpr;
       window.matchMedia(`(resolution: ${dpr}dppx)`).addEventListener?.('change', () => this.fit(), { once: true });
@@ -350,7 +357,8 @@ export class Player {
     if (old) for (const m of Array.from(old.querySelectorAll('video,audio'))) (m as HTMLMediaElement).pause();
     this.stage.appendChild(el);
     this.live.enter();
-    this.mediaBar.attach(el);
+    this.mediaBar?.attach(el);
+    this.mediaStatus?.attach(el);
     this.current = el;
     this.slideIdx = slideIdx;
     this.media.enter(slideIdx);
@@ -378,7 +386,7 @@ export class Player {
     this.auto.entered(animated ? Math.max(playTime(data.auto), data.transition?.dur ?? 0) : 0);
     const pl = this.pendingLive;
     this.pendingLive = undefined;
-    if (pl && pl.slide === slideIdx) this.live.apply(pl.extras);
+    if (pl && pl.slide === slideIdx) { this.live.apply(pl.extras); this.mediaStatus?.refresh(); }
     this.emit('change');
     // 预加载下一页（按需加载的形式；内联的形式什么都不做）
     const next = this.visibleFrom(slideIdx + 1, 1);
