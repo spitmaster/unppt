@@ -56,8 +56,14 @@ export class UnpptFrame {
   prev() { return this.send('prev'); }
   goto(slide: number, step = 0) { return this.send('goto', { slide, step }); }
   getState() { return this.send('getState'); }
+  /** 观看端跟上演绎端：把演绎端 change 事件的数据原样传进来 */
+  sync(state: Partial<PlayerState>) { return this.send('sync', state); }
+  /** 对齐时钟：offset = 标准时间 − 本机 Date.now()（毫秒），不传是取消 */
+  setClock(offset?: number) { return this.send('setClock', { offset }); }
+  /** 声音被浏览器拦截后恢复出声：要在用户点击的处理函数里立刻调（iframe 要有 allow="autoplay"） */
+  enableSound() { return this.send('enableSound'); }
 
-  on(event: 'ready' | 'change' | 'end', fn: Listener) {
+  on(event: 'ready' | 'change' | 'end' | 'link' | 'soundblocked', fn: Listener) {
     if (!this.listeners.has(event)) this.listeners.set(event, new Set());
     this.listeners.get(event)!.add(fn);
     return () => this.listeners.get(event)?.delete(fn);

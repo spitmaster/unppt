@@ -6,7 +6,7 @@ import type { AnimAction, DeckSlide, PlayerState } from '../../../format/src/ind
 import { AnimationEngine } from '../anim/engine';
 import { injectCss } from '../css';
 import type { DeckLike } from '../deck';
-import { MediaPlayer, initVolume, mediaCommand } from '../media';
+import { MediaPlayer, initVolume, mediaCommand, unblockSound } from '../media';
 import { MediaBar } from '../ui/media-bar';
 import { BlankScreen } from '../ui/blank-screen';
 import { runTransition } from '../transitions/transitions';
@@ -36,6 +36,11 @@ export interface MountOptions extends InputOptions {
    * watch 观看模式：只由 JS 接口驱动，没有按钮，点击、键盘、触屏、链接、触发器、控制条都不响应，也不按计时自动放映
    */
   mode?: 'present' | 'watch';
+  /**
+   * 对齐过的时钟：返回标准时间的毫秒数（直播课两端用同一个标准时间，一般是业务服务器的时间）。
+   * 给了以后音视频同步能扣掉网络延迟；也可以之后调 setClock 传偏移量
+   */
+  now?: () => number;
 }
 
 export class Player {
@@ -62,6 +67,13 @@ export class Player {
   private pendingLive?: { slide: number; extras: LiveExtras };
   /** 按计时自动放映 */
   private auto: AutoPlay;
+  /** 会话编号和序号（SPEC F2"序号"）：每发一次事件序号加一 */
+  private sid = Math.random().toString(36).slice(2, 10);
+  private seq = 0;
+  /** sync 最后应用的状态的会话编号和序号：同一个会话里更旧的丢弃 */
+  private applied?: { sid: string; seq: number };
+  /** setClock 给的偏移量（标准时间 − 本机 Date.now()，毫秒） */
+  private clockOffset?: number;
 
   constructor(host: HTMLElement, private deck: DeckLike, private opts: MountOptions = {}) {
     injectCss(host.ownerDocument);
@@ -90,6 +102,10 @@ export class Player {
     this.mediaBar = new MediaBar(this.root);
     this.blankScreen = new BlankScreen(this.root);
     this.live = new LiveState({
+      root: this.root,
+      watch,
+      clock: () => this.clock(),
+      blocked: () => this.emit('soundblocked'),
       page: () => this.current,
       data: () => this.data,
       play: (steps, animated) => { this.engine.finishRunning(); if (animated) this.engine.play(steps); else this.engine.applyInstant(steps); },
@@ -107,6 +123,13 @@ export class Player {
       unblank: () => { this.blankScreen.hide(); this.emit('change'); },
       jump: (n) => { if (n >= 1 && n <= this.deck.slideCount) this.goto(n - 1, 0); },
     }));
+    // 声音被浏览器拦截期间：在播放器里点一下、按一下键就恢复出声（观看模式也是，这是那里点击唯一的作用）
+    const doc = host.ownerDocument;
+    const unblock = () => { unblockSound(this.root); };
+    for (const ev of ['pointerdown', 'keydown'] as const) {
+      doc.addEventListener(ev, unblock, true);
+      this.cleanup.push(() => doc.removeEventListener(ev, unblock, true));
+    }
     this.fit();
     const win = host.ownerDocument.defaultView;
     if (win) {
@@ -128,7 +151,7 @@ export class Player {
   // ---------------- 公开接口
 
   getState(): PlayerState {
-    return { slide: this.slideIdx, step: this.stepIdx, slideCount: this.deck.slideCount, stepCount: this.steps().length, ...this.live.extras() };
+    return { slide: this.slideIdx, step: this.stepIdx, slideCount: this.deck.slideCount, stepCount: this.steps().length, sid: this.sid, seq: this.seq, ...this.live.extras() };
   }
 
   on(event: string, fn: Listener) {
@@ -171,6 +194,11 @@ export class Player {
    * 和现在一样时什么都不做；其它情况直接跳到目标的最终状态（中途进入、掉线重连、丢了消息）
    */
   sync(target: Partial<PlayerState>): PlayerState {
+    // 迟到的旧消息：同一个会话里序号比已经应用的小，丢弃
+    if (target.sid !== undefined && typeof target.seq === 'number') {
+      if (this.applied && this.applied.sid === target.sid && target.seq < this.applied.seq) return this.getState();
+      this.applied = { sid: target.sid, seq: target.seq };
+    }
     const s = this.clampSlide(target.slide ?? 0), step = target.step ?? 0;
     const extras: LiveExtras = { blank: target.blank, triggers: target.triggers, media: target.media };
     if (s !== this.slideIdx || step !== this.stepIdx) {
@@ -193,7 +221,20 @@ export class Player {
     return this.getState();
   }
 
+  /** 对齐时钟：offset = 标准时间 − 本机 Date.now()（毫秒）；不传是取消 */
+  setClock(offset?: number): PlayerState {
+    this.clockOffset = typeof offset === 'number' && isFinite(offset) ? offset : undefined;
+    return this.getState();
+  }
+
+  /** 声音被浏览器拦截后恢复出声：要在用户点击的处理函数里调 */
+  enableSound(): PlayerState {
+    unblockSound(this.root);
+    return this.getState();
+  }
+
   destroy() {
+    this.live.destroy();
     this.mediaBar.destroy();
     this.blankScreen.destroy();
     this.auto.stop();
@@ -251,7 +292,16 @@ export class Player {
     return Math.max(0, Math.min(this.deck.slideCount - 1, Math.floor(Number(i) || 0)));
   }
 
-  private emit(event: 'ready' | 'change' | 'end' | 'link', url?: string) {
+  /** 对齐过的时钟此刻的毫秒数；宿主没给时钟时是 undefined */
+  private clock(): number | undefined {
+    if (this.opts.now && this.clockOffset === undefined) {
+      try { const v = this.opts.now(); return isFinite(v) ? v : undefined; } catch { return undefined; }
+    }
+    return this.clockOffset === undefined ? undefined : Date.now() + this.clockOffset;
+  }
+
+  private emit(event: 'ready' | 'change' | 'end' | 'link' | 'soundblocked', url?: string) {
+    this.seq++;
     const s: PlayerState & { url?: string } = url ? { ...this.getState(), url } : this.getState();
     this.controls?.update(this.slideIdx, this.deck.slideCount);
     this.events.emit(event, s);
@@ -299,7 +349,7 @@ export class Player {
     const old = this.current;
     if (old) for (const m of Array.from(old.querySelectorAll('video,audio'))) (m as HTMLMediaElement).pause();
     this.stage.appendChild(el);
-    this.live.enter(el);
+    this.live.enter();
     this.mediaBar.attach(el);
     this.current = el;
     this.slideIdx = slideIdx;

@@ -249,8 +249,35 @@ export interface PlayerState {
   blank?: string;
   /** 这一页每个触发器已经播到第几组（点过的才有） */
   triggers?: Record<string, number>;
-  /** 这一页播放过的音视频：所在形状的编号、是否在播、当前时间（秒） */
-  media?: { uid: string; playing: boolean; time: number }[];
+  /** 这一页播放过的、或者音量 / 静音被调过的音视频 */
+  media?: MediaState[];
+  /** 会话编号：每个播放器启动时随机生成 */
+  sid?: string;
+  /** 序号：每发一次事件加一。sync 丢弃同一个 sid 下更旧的状态 */
+  seq?: number;
+}
+
+/** 状态里的一个音视频（直播课同步，见 SPEC F2"音视频同步"） */
+export interface MediaState {
+  /** 所在形状的编号 */
+  uid: string;
+  playing: boolean;
+  /** 当前位置（秒，媒体文件里的时间，不扣剪裁） */
+  time: number;
+  /** 能播的总时长（秒，扣掉剪裁）；还没读到时长时没有 */
+  duration?: number;
+  /** 剪裁掉的开头（秒），没剪裁时没有 */
+  start?: number;
+  /** 课堂音量 0~1 */
+  volume?: number;
+  /** 课堂静音 */
+  muted?: true;
+  /** 读 time 的时刻（毫秒，对齐过的时钟）；只在给了时钟、正在播时有 */
+  at?: number;
+  /** 发出这份状态的这一端正在缓冲 */
+  buffering?: true;
+  /** 发出这份状态的这一端声音被浏览器拦截、正在静音播放 */
+  blocked?: true;
 }
 
 /** bridge 消息：宿主发给播放器 */
@@ -258,9 +285,9 @@ export interface BridgeCommand {
   unppt: 1;
   id?: number | string;
   /** sync：跟上演绎端的状态（正好下一步时播动画，否则直接跳），见 SPEC F2 */
-  cmd: 'next' | 'prev' | 'goto' | 'sync' | 'getState';
-  /** goto 用 slide、step；sync 可以带上整个状态（PlayerState 的各项） */
-  args?: Partial<PlayerState>;
+  cmd: 'next' | 'prev' | 'goto' | 'sync' | 'getState' | 'setClock' | 'enableSound';
+  /** goto 用 slide、step；sync 可以带上整个状态（PlayerState 的各项）；setClock 用 offset（标准时间 − 本机 Date.now()，毫秒） */
+  args?: Partial<PlayerState> & { offset?: number };
 }
 
 /** bridge 消息：播放器发给宿主（指令的返回值） */
@@ -275,7 +302,7 @@ export interface BridgeReply {
 /** bridge 消息：播放器发给宿主（事件） */
 export interface BridgeEvent {
   unppt: 1;
-  event: 'ready' | 'change' | 'end' | 'link';
+  event: 'ready' | 'change' | 'end' | 'link' | 'soundblocked';
   /** link 事件额外带 url：点击了外部链接 */
   data: PlayerState & { url?: string };
 }

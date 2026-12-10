@@ -3,7 +3,7 @@
  * 播放/暂停、拖动进度、当前时间 / 总时长、喇叭按钮。点在控制条上不会翻页；剪裁过的媒体只在剪裁范围里拖动。
  * 喇叭按钮：点它切换静音；鼠标移到它上面（触屏点一下）在正上方弹出竖向的音量滑块，只改这一个音视频的音量。
  */
-import { setMuted, setVolume, toggleMedia, volumeOf } from '../media';
+import { VOLUME_EVENT, blockedOf, justUnblocked, mutedOf, setMuted, setVolume, toggleMedia, volumeOf } from '../media';
 
 /** 喇叭图标：有声时显示声波，静音时显示叉 */
 const SPEAKER = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor"/>'
@@ -102,8 +102,9 @@ export class MediaBar {
     this.volBtn.addEventListener('click', () => {
       const m = this.media, opened = this.volJustOpened;
       this.volJustOpened = false;
-      if (!m || opened) return;
-      if (m.muted || volumeOf(m) === 0) {
+      // 声音被浏览器拦截时，这一下点击已经让它恢复出声了：不再切换静音
+      if (!m || opened || justUnblocked()) return;
+      if (mutedOf(m) || volumeOf(m) === 0) {
         // 音量拖到 0 以后点喇叭：恢复到一半
         if (volumeOf(m) === 0) setVolume(m, 0.5);
         setMuted(m, false);
@@ -159,7 +160,7 @@ export class MediaBar {
 
   private bind(m: HTMLMediaElement | undefined) {
     if (this.media === m) return;
-    for (const ev of ['timeupdate', 'play', 'pause', 'durationchange', 'loadedmetadata', 'volumechange']) {
+    for (const ev of ['timeupdate', 'play', 'pause', 'durationchange', 'loadedmetadata', VOLUME_EVENT]) {
       this.media?.removeEventListener(ev, this.update);
       m?.addEventListener(ev, this.update);
     }
@@ -180,7 +181,7 @@ export class MediaBar {
     this.btn.textContent = m.paused ? '▶' : '❚❚';
     this.seek.value = String(b > a ? Math.round(((m.currentTime - a) / (b - a)) * 1000) : 0);
     this.time.textContent = `${fmt(m.currentTime - a)} / ${fmt(b - a)}`;
-    const silent = m.muted || volumeOf(m) === 0;
+    const silent = mutedOf(m) || blockedOf(m) || volumeOf(m) === 0;
     this.volBtn.classList.toggle('unppt-muted', silent);
     this.volBtn.setAttribute('aria-label', silent ? '取消静音' : '静音');
     this.volRange.value = String(silent ? 0 : Math.round(volumeOf(m) * 100));

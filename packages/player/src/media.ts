@@ -31,20 +31,94 @@ function applyVolume(m: HTMLMediaElement) {
   try { m.volume = volumeOf(m) * (fadeOf.get(m) ?? 1); } catch { /* 忽略 */ }
 }
 
+/** 音量、静音、声音被拦截的状态变了：在媒体元素上发这个事件（会冒泡；淡入淡出引起的音量变化不发） */
+export const VOLUME_EVENT = 'unppt-volume';
+/** 声音被浏览器拦截、改成静音播放了：在媒体元素上发这个事件（会冒泡） */
+export const BLOCKED_EVENT = 'unppt-blocked';
+const fire = (m: HTMLMediaElement, type: string) => { try { m.dispatchEvent(new Event(type, { bubbles: true })); } catch { /* 忽略 */ } };
+
 /** 调音量（0~1）；正在全屏播放的那一份跟着变 */
 export function setVolume(m: HTMLMediaElement, value: number) {
   m.dataset.volume = String(Math.round(Math.max(0, Math.min(1, value)) * 100) / 100);
   applyVolume(m);
   const copy = fullCopies.get(m);
   if (copy) setVolume(copy, value);
+  fire(m, VOLUME_EVENT);
+}
+
+/** 是不是静音了（PowerPoint 里设的，或者在控制条上点的；不算浏览器拦截声音造成的静音）；记在 data-muted 上 */
+export const mutedOf = (m: HTMLMediaElement) => m.dataset.muted === '1';
+
+/** 声音是不是被浏览器拦截了（正在静音播放，等用户点一下）；记在 data-blocked 上：1 静音播着，2 连静音都不让播 */
+export const blockedOf = (m: HTMLMediaElement) => m.dataset.blocked !== undefined;
+
+/** 实际交给浏览器的静音 = 自己静音了，或者声音被拦截了 */
+function applyMuted(m: HTMLMediaElement) {
+  m.muted = mutedOf(m) || blockedOf(m);
 }
 
 /** 静音 / 取消静音；正在全屏播放的那一份跟着变 */
 export function setMuted(m: HTMLMediaElement, muted: boolean) {
-  m.muted = muted;
+  if (muted) m.dataset.muted = '1'; else delete m.dataset.muted;
+  applyMuted(m);
   const copy = fullCopies.get(m);
-  if (copy) copy.muted = muted;
+  if (copy) setMuted(copy, muted);
+  fire(m, VOLUME_EVENT);
 }
+
+/**
+ * 开始播放。浏览器不让没有点击就出声（NotAllowedError）时改成静音播放、记下"声音被拦截"并发事件；
+ * 用户点一下以后由 unblockSound 恢复出声
+ */
+function tryPlay(m: HTMLMediaElement) {
+  let p: Promise<void> | undefined;
+  try { p = m.play(); } catch { return; }
+  p?.catch((e: unknown) => {
+    if ((e as { name?: string } | null)?.name !== 'NotAllowedError' || blockedOf(m)) return;
+    m.dataset.blocked = '1';
+    applyMuted(m);
+    const done = () => fire(m, BLOCKED_EVENT);
+    const failed = () => { m.dataset.blocked = '2'; done(); };
+    try { m.play().then(done, failed); } catch { failed(); }
+  });
+}
+
+/** 上一次恢复出声的时刻（控制条用：同一下点击已经恢复了声音，就不再切换静音） */
+let unblockedAt = -Infinity;
+export const justUnblocked = () => performance.now() - unblockedAt < 600;
+
+/**
+ * 恢复被拦截的声音：要在用户点击（或按键）的处理函数里调。取消静音后浏览器可能把它暂停，所以马上再播一次；
+ * 还是不让出声（这次点击不算数）就回到静音播放，并再发一次"被拦截"
+ */
+export function unblockSound(root: Element): boolean {
+  const list = Array.from(root.querySelectorAll('[data-blocked]')) as HTMLMediaElement[];
+  for (const m of list) {
+    // 该接着播的：静音播着的，或者连静音都没让播的（中途被暂停的不算）
+    const resume = !m.paused || m.dataset.blocked === '2';
+    delete m.dataset.blocked;
+    applyMuted(m);
+    if (resume) tryPlay(m);
+    fire(m, VOLUME_EVENT);
+  }
+  if (list.length) unblockedAt = performance.now();
+  return list.length > 0;
+}
+
+/** 正在出画面、出声音的那一份：全屏播放时是盖在整页上的副本，否则是它自己 */
+export const activeOf = (m: HTMLMediaElement): HTMLMediaElement => fullCopies.get(m) ?? m;
+
+/** 能播的范围（秒）：去掉剪裁的开头和结尾；还没读到时长时终点是 Infinity */
+export function spanOf(m: HTMLMediaElement): [number, number] {
+  const { st, end } = trimOf(m);
+  const d = isFinite(m.duration) ? m.duration : Infinity;
+  return [st, Math.max(st, d - end)];
+}
+
+/** 播放 / 暂停 / 停止一个媒体元素（直播课观看端按演绎端的状态驱动；和点击、动画一样会挂上剪裁、淡入淡出、全屏播放） */
+export const playMedia = (m: HTMLMediaElement) => run(m, 'play');
+export const pauseMedia = (m: HTMLMediaElement) => run(m, 'pause');
+export const stopMedia = (m: HTMLMediaElement) => run(m, 'stop');
 
 /** 页面显示出来时：按 PowerPoint 里的设置摆好这个元素里音视频的初始音量和静音 */
 export function initVolume(el: Element, value: number, muted: boolean) {
@@ -103,8 +177,8 @@ function playFull(m: HTMLMediaElement): HTMLVideoElement | undefined {
   v.className = 'unppt-full';
   v.src = m.currentSrc || m.src;
   v.playsInline = true;
-  for (const k of ['trimStart', 'trimEnd', 'fadeIn', 'fadeOut', 'volume'] as const) if (m.dataset[k]) v.dataset[k] = m.dataset[k];
-  v.muted = m.muted;
+  for (const k of ['trimStart', 'trimEnd', 'fadeIn', 'fadeOut', 'volume', 'muted'] as const) if (m.dataset[k]) v.dataset[k] = m.dataset[k];
+  applyMuted(v);
   applyVolume(v);
   const at = m.currentTime;
   v.addEventListener('loadedmetadata', () => { if (at) v.currentTime = at; }, { once: true });
@@ -120,11 +194,16 @@ function playFull(m: HTMLMediaElement): HTMLVideoElement | undefined {
     if (v.duration && v.currentTime >= v.duration - end - 0.1) close();
   });
   for (const ev of ['click', 'pointerdown', 'touchstart', 'touchend'] as const) v.addEventListener(ev, (e) => e.stopPropagation());
-  v.addEventListener('click', () => (v.paused ? void v.play().catch(() => {}) : v.pause()));
+  v.addEventListener('click', () => (v.paused ? tryPlay(v) : v.pause()));
   page.appendChild(v);
   m.pause();
   fullCopies.set(m, v);
   return v;
+}
+
+/** 暂停、停止以后：连静音都没让播的不用再等用户点击了 */
+function settle(m: HTMLMediaElement) {
+  if (m.dataset.blocked === '2') { delete m.dataset.blocked; applyMuted(m); }
 }
 
 function run(m: HTMLMediaElement, cmd: MediaCmd, start?: number) {
@@ -143,10 +222,10 @@ function run(m: HTMLMediaElement, cmd: MediaCmd, start?: number) {
     prepare(m);
     const { st } = trimOf(m);
     // playFrom(x) 的 x 从剪裁起点算；还没播过时也从剪裁起点开始
-    if (cmd === 'play') { if (start !== undefined || (st && m.currentTime < st)) m.currentTime = st + (start ?? 0); void m.play().catch(() => {}); }
-    else if (cmd === 'pause') m.pause();
-    else if (cmd === 'stop') { m.pause(); m.currentTime = st; }
-    else if (m.paused) { if (st && m.currentTime < st) m.currentTime = st; void m.play().catch(() => {}); } else m.pause();
+    if (cmd === 'play') { if (start !== undefined || (st && m.currentTime < st)) m.currentTime = st + (start ?? 0); tryPlay(m); }
+    else if (cmd === 'pause') { m.pause(); settle(m); }
+    else if (cmd === 'stop') { m.pause(); settle(m); m.currentTime = st; }
+    else if (m.paused) { if (st && m.currentTime < st) m.currentTime = st; tryPlay(m); } else m.pause();
   } catch { /* 浏览器可能阻止自动播放 */ }
 }
 

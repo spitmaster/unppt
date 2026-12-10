@@ -13,6 +13,10 @@ export interface UnpptApi {
   /** 观看端跟上演绎端的状态（直播课同步） */
   sync(target: Partial<PlayerState> | number, step?: number): Promise<PlayerState>;
   getState(): Promise<PlayerState>;
+  /** 对齐时钟：offset = 标准时间 − 本机 Date.now()（毫秒），不传是取消 */
+  setClock(offset?: number): Promise<PlayerState>;
+  /** 声音被浏览器拦截后恢复出声：要在用户点击的处理函数里调 */
+  enableSound(): Promise<PlayerState>;
   on(event: string, fn: Listener): () => void;
   off(event: string, fn: Listener): void;
   /** 原生 App 用：传入 JSON 字符串形式的指令，返回 JSON 字符串形式的回复 */
@@ -34,6 +38,8 @@ function runCommand(player: Player, cmd: BridgeCommand): PlayerState {
     case 'goto': return player.goto(args.slide ?? 0, args.step ?? 0);
     case 'sync': return player.sync(args);
     case 'getState': return player.getState();
+    case 'setClock': return player.setClock(args.offset);
+    case 'enableSound': return player.enableSound();
     default: throw new Error(`未知指令：${String((cmd as { cmd: unknown }).cmd)}`);
   }
 }
@@ -61,6 +67,7 @@ export function installBridge(win: Window, player: Player, allowedOrigins: strin
   player.on('change', (s) => sendEvent('change', s));
   player.on('end', (s) => sendEvent('end', s));
   player.on('link', (s) => sendEvent('link', s));
+  player.on('soundblocked', (s) => sendEvent('soundblocked', s));
 
   const exec = (cmd: BridgeCommand): BridgeReply => {
     try {
@@ -86,6 +93,9 @@ export function installBridge(win: Window, player: Player, allowedOrigins: strin
     goto: async (target, step) => (typeof target === 'number' ? player.goto(target, step ?? 0) : player.goto(target.slide ?? 0, target.step ?? 0)),
     sync: async (target, step) => (typeof target === 'number' ? player.sync({ slide: target, step: step ?? 0 }) : player.sync(target)),
     getState: async () => player.getState(),
+    // 不用 async：恢复出声要在点击的处理函数里同步执行
+    setClock: (offset) => Promise.resolve(player.setClock(offset)),
+    enableSound: () => Promise.resolve(player.enableSound()),
     on: (ev, fn) => player.on(ev, fn),
     off: (ev, fn) => player.off(ev, fn),
     handle(message) {

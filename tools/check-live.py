@@ -5,9 +5,12 @@
 """
 from __future__ import annotations
 
+import math
 import shutil
+import struct
 import subprocess
 import sys
+import wave
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -33,6 +36,23 @@ def convert(case: str, name: str, form: str = "single"):
     args = ["node", "packages/transcoder/dist/cli.js", "convert", f"testcases/{case}.pptx", "-q", "--system-fonts", "--output", form]
     subprocess.run(args + ["-o", str(out if form != "single" else out.with_suffix(".html"))], cwd=ROOT, check=True)
     return (out / "index.html" if form != "single" else out.with_suffix(".html")).resolve().as_uri()
+
+
+def make_tone(path: Path, seconds: int):
+    """一段测试用的正弦音（WAV，8 kHz 单声道）：合成用例里的音视频只有几秒，测追赶要长一点的"""
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
+        w.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(i * 2 * math.pi * 440 / 8000))) for i in range(8000 * seconds)))
+    return path.resolve().as_uri()
+
+
+def relay_changes(t, students):
+    """扮演外部程序：把老师端攒下的 change 事件原样交给学生端的 sync；返回转发了几条"""
+    q = t.evaluate("(() => { const q = window.__q || []; window.__q = []; return q; })()")
+    for s in q:
+        for st in students:
+            st.evaluate("(x) => window.unppt.sync(x)", s)
+    return len(q)
 
 
 def open_page(b, url: str):
@@ -164,10 +184,10 @@ def main():
         st.wait_for_timeout(300)
         sv = st.evaluate(sv_js)
         check(not sv[0] and abs(sv[1] - 2.5) < 0.2, f"视频暂停、拖进度同步：老师 {last.get('media')} 学生 {sv}")
-        # 音量不同步：老师在控制条上调音量、静音不发 change，学生的音量不变
-        vol_js = "(() => { const v = document.querySelector('video'); return [v.volume, v.muted]; })()"
+        # 课堂音量：老师在控制条上调音量、静音会发 change，学生照着设
+        vol_js = "(() => { const v = document.querySelector('video'); return [Number(v.dataset.volume ?? 1), v.muted]; })()"
         center = "(sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.y, r.height]; }"
-        sv0 = st.evaluate(vol_js)
+        queue = "() => { window.__q = []; window.unppt.on('change', (s) => window.__q.push(s)); }"
         t.evaluate("window.__last = null")
         c = t.evaluate(center, "[data-link=media]")
         t.mouse.move(c[0], c[1])
@@ -178,13 +198,138 @@ def main():
         r = t.evaluate(center, ".unppt-vpop input")
         t.mouse.click(r[0], r[2] + r[3] * 0.8)
         t.mouse.click(c[0], c[1])
-        t.wait_for_timeout(300)
+        t.wait_for_timeout(400)
         tv = t.evaluate(vol_js)
-        st.evaluate("(s) => window.unppt.sync(s)", t.evaluate("window.unppt.getState()"))
+        last = t.evaluate("window.__last")
+        m0 = (last or {}).get("media", [{}])[0]
+        st.evaluate("(s) => window.unppt.sync(s)", last)
         st.wait_for_timeout(200)
         sv1 = st.evaluate(vol_js)
-        check(tv[1] and tv[0] < 0.5 and t.evaluate("window.__last") is None and sv1 == sv0 and not sv1[1],
-              f"音量不同步：老师调到 {tv} 不发 change，学生仍是 {sv1}")
+        check(tv[1] and tv[0] < 0.5 and m0.get("volume") == tv[0] and m0.get("muted") is True and sv1 == tv,
+              f"课堂音量同步：老师调到 {tv}，状态里 volume={m0.get('volume')} muted={m0.get('muted')}，学生 {sv1}")
+        t.mouse.click(c[0], c[1])
+        t.wait_for_timeout(400)
+        last = t.evaluate("window.__last")
+        st.evaluate("(s) => window.unppt.sync(s)", last)
+        st.wait_for_timeout(200)
+        sv1 = st.evaluate(vol_js)
+        check(not sv1[1] and "muted" not in last["media"][0], f"取消静音同步：学生 {sv1}")
+        check(abs(m0.get("duration", 0) - 4) < 0.2 and isinstance(last.get("sid"), str) and isinstance(last.get("seq"), int),
+              f"状态里有总时长 {m0.get('duration')}、会话编号 {last.get('sid')}、序号 {last.get('seq')}")
+
+        # 序号：同一个会话里更旧的状态丢弃；换了会话（老师刷新了页面）、没带序号的照常应用
+        t.mouse.move(5, 5)
+        cur = st.evaluate(STATE)
+        stale = {"slide": cur[0], "step": cur[1], "sid": last["sid"], "seq": last["seq"] - 1, "blank": "#000000"}
+        st.evaluate("(s) => window.unppt.sync(s)", stale)
+        dropped = st.evaluate("!document.querySelector('.unppt-blank.unppt-show')")
+        st.evaluate("(s) => window.unppt.sync(s)", {**stale, "sid": "another"})
+        other = st.evaluate("!!document.querySelector('.unppt-blank.unppt-show')")
+        st.evaluate("(s) => window.unppt.sync(s)", {"slide": cur[0], "step": cur[1]})
+        bare = st.evaluate("!document.querySelector('.unppt-blank.unppt-show')")
+        check(dropped and other and bare, f"序号：旧状态丢弃 {dropped}，别的会话照常应用 {other}，没带序号的照常应用 {bare}")
+        st.evaluate("(s) => window.unppt.sync(s)", t.evaluate("window.unppt.getState()"))
+
+        # 拖进度限频：连续拖 20 下（0.6 秒），change 最多每 0.25 秒一条，最后一条是松手时的位置
+        t.evaluate(queue)
+        t.evaluate("""async () => { const v = document.querySelector('video');
+          for (let i = 0; i < 20; i++) { v.currentTime = 0.5 + i * 0.1; await new Promise((r) => setTimeout(r, 30)); } }""")
+        t.wait_for_timeout(500)
+        q = t.evaluate("window.__q")
+        check(1 <= len(q) <= 5 and abs(q[-1]["media"][0]["time"] - 2.4) < 0.05, f"拖进度限频：20 下只发了 {len(q)} 条，最后一条在 {q[-1]['media'][0]['time']} 秒")
+
+        # 心跳：有视频在播时老师端每 3 秒发一次 change；暂停后不发
+        t.evaluate("(() => { const v = document.querySelector('video'); v.loop = true; v.play(); })()")
+        t.wait_for_timeout(600)
+        t.evaluate("window.__q = []")
+        t.wait_for_timeout(3400)
+        beats = t.evaluate("window.__q")
+        t.evaluate("document.querySelector('video').pause()")
+        t.wait_for_timeout(600)
+        t.evaluate("window.__q = []")
+        t.wait_for_timeout(3400)
+        quiet = t.evaluate("window.__q.length")
+        check(len(beats) >= 1 and beats[-1]["media"][0]["playing"] and quiet == 0, f"心跳：播放时 3.4 秒里发了 {len(beats)} 条，暂停后 {quiet} 条")
+        t.close(); st.close()
+
+        # ---------------- 进度同步：时间基准、调速追赶、大偏差才跳（合成用例里的音视频只有几秒，换成一段 60 秒的音频来测）
+        tone = make_tone(OUT / "tone60.wav", 60)
+        audio = convert("media-audio", "audio")
+        swap = "(src) => new Promise((r) => { const a = document.querySelector('audio'); a.addEventListener('loadedmetadata', () => r(a.duration), { once: true }); a.src = src; a.load(); })"
+        pos = "(() => { const a = document.querySelector('audio'); return [performance.timeOrigin + performance.now(), a.currentTime, a.playbackRate, a.paused]; })()"
+
+        def gap(a, b):
+            """b 比 a 落后多少秒（两个页面取样的时刻不同，按 a 在播换算到同一时刻）"""
+            x, y = a.evaluate(pos), b.evaluate(pos)
+            return x[1] + (0 if x[3] else (y[0] - x[0]) / 1000) - y[1]
+
+        def set_gap(a, b, want):
+            """把 b 摆到比 a 落后 want 秒的位置"""
+            b.evaluate("(d) => { document.querySelector('audio').currentTime += d; }", gap(a, b) - want)
+
+        def follow(a, b, ms):
+            """等 ms 毫秒，期间像外部程序一样把 a 的 change（含心跳）实时转给 b"""
+            for _ in range(max(1, ms // 150)):
+                relay_changes(a, [b])
+                b.wait_for_timeout(150)
+
+        t = open_page(b, audio + "?mode=present&timings=0")
+        st = open_page(b, audio + "?mode=watch")
+        st2 = open_page(b, audio + "?mode=watch")
+        for pg in (t, st, st2):
+            pg.evaluate(swap, tone)
+        # 老师和第一个学生对齐了时钟（同一台机器，偏移量是 0），第二个学生没有
+        t.evaluate("window.unppt.setClock(0)")
+        st.evaluate("window.unppt.setClock(0)")
+        t.evaluate(queue)
+        t.evaluate("(() => { const a = document.querySelector('audio'); a.currentTime = 10; a.play(); })()")
+        t.wait_for_timeout(1500)  # 状态在路上走了 1.5 秒
+        n = relay_changes(t, [st, st2])
+        st.wait_for_timeout(1200)
+        g1, g2 = gap(t, st), gap(t, st2)
+        check(n >= 1 and abs(g1) < 0.25 and 1.1 < g2 < 1.9, f"时间基准：状态晚到 1.5 秒，对齐了时钟的学生只差 {g1:+.2f} 秒，没对齐的落后 {g2:.2f} 秒")
+        st2.close()
+        follow(t, st, 3500)  # 等一次心跳：起播那一刻的状态不够准
+        # 小偏差不动
+        set_gap(t, st, 0.12)
+        follow(t, st, 900)
+        small = st.evaluate(pos)
+        # 中等偏差：调速追，不跳
+        set_gap(t, st, 1)
+        follow(t, st, 900)
+        slow, g_slow = st.evaluate(pos), gap(t, st)
+        set_gap(t, st, -0.7)
+        follow(t, st, 900)
+        fast, g_fast = st.evaluate(pos), gap(t, st)
+        check(small[2] == 1 and slow[2] == 1.08 and 0.6 < g_slow < 1.1 and fast[2] == 0.92 and -0.8 < g_fast < -0.3,
+              f"观看端校正：差 0.12 秒不动（速度 {small[2]}）；落后 1 秒调快到 {slow[2]}（还差 {g_slow:.2f}）；超前调慢到 {fast[2]}（还差 {g_fast:.2f}）")
+        # 大偏差直接跳，跳完恢复原速
+        set_gap(t, st, 6)
+        follow(t, st, 1500)
+        big, g_big = st.evaluate(pos), gap(t, st)
+        check(abs(g_big) < 0.3 and big[2] == 1, f"观看端校正：落后 6 秒直接跳过去（还差 {g_big:+.2f}，速度 {big[2]}）")
+        # 追赶：落后 0.5 秒，按 8% 调速大约 6 秒追上，追上后恢复原速
+        follow(t, st, 1200)
+        set_gap(t, st, 0.5)
+        follow(t, st, 9000)
+        done, g_done = st.evaluate(pos), gap(t, st)
+        check(abs(g_done) < 0.15 and done[2] == 1, f"观看端校正：落后 0.5 秒，9 秒后已经追上（还差 {g_done:+.2f}，速度 {done[2]}）")
+        # 被浏览器暂停了：自己重新播并追上
+        st.evaluate("document.querySelector('audio').pause()")
+        follow(t, st, 2500)
+        back, g_back = st.evaluate(pos), gap(t, st)
+        check(not back[3] and abs(g_back) < 0.3, f"观看端被暂停后自己接着播并对齐（还差 {g_back:+.2f}）")
+        # 老师暂停：学生停在同一个位置，速度恢复
+        t.evaluate("document.querySelector('audio').pause()")
+        t.wait_for_timeout(500)
+        relay_changes(t, [st])
+        st.wait_for_timeout(300)
+        tp, sp = t.evaluate(pos), st.evaluate(pos)
+        check(sp[3] and abs(tp[1] - sp[1]) < 0.11 and sp[2] == 1, f"老师暂停：学生停在同一个位置（老师 {tp[1]:.2f}，学生 {sp[1]:.2f}）")
+        t.close(); st.close()
+
+        # 观看模式的学生端用的还是视频那一页
+        st = open_page(b, video + "?mode=watch")
         # 观看模式：控制条不出现，学生调不了音量
         c = st.evaluate(center, "[data-link=media]")
         st.mouse.move(c[0], c[1])
