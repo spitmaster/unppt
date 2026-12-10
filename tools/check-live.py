@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import wave
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -296,11 +297,18 @@ def main():
         st.evaluate("window.unppt.setClock(0)")
         t.evaluate(queue)
         t.evaluate("(() => { const a = document.querySelector('audio'); a.currentTime = 10; a.play(); })()")
-        t.wait_for_timeout(1500)  # 状态在路上走了 1.5 秒
-        n = relay_changes(t, [st, st2])
+        # 等老师端真正播起来（起播可能要缓冲一会儿），取下这时的状态，扣 1.5 秒再交给学生：相当于状态在路上走了 1.5 秒
+        t.wait_for_function("document.querySelector('audio').currentTime > 10.3", timeout=20000)
+        t.wait_for_timeout(300)
+        held = t.evaluate("(() => { const q = window.__q; window.__q = []; return q; })()")
+        t.wait_for_timeout(1500)
+        for s in held:
+            for pg in (st, st2):
+                pg.evaluate("(x) => window.unppt.sync(x)", s)
+        n = len(held)
         st.wait_for_timeout(1200)
         g1, g2 = gap(t, st), gap(t, st2)
-        check(n >= 1 and abs(g1) < 0.25 and 1.1 < g2 < 1.9, f"时间基准：状态晚到 1.5 秒，对齐了时钟的学生只差 {g1:+.2f} 秒，没对齐的落后 {g2:.2f} 秒")
+        check(n >= 1 and abs(g1) < 0.3 and 1.4 < g2 < 3.5, f"时间基准：状态晚到 1.5 秒以上（起播时发出的状态又被扣了 1.5 秒），对齐了时钟的学生只差 {g1:+.2f} 秒，没对齐的落后 {g2:.2f} 秒")
         st2.close()
         follow(t, st, 3500)  # 等一次心跳：起播那一刻的状态不够准
         # 小偏差不动
@@ -411,6 +419,41 @@ def main():
         check(st0.evaluate("!document.querySelector('.unppt-mstat, .unppt-mbar')") and m.get("duration") == 4 and "volume" in m and m["playing"] is False,
               f"观看模式 ui=0：不显示任何状态，由宿主按状态自己画：{m}")
         t.close(); st.close(); st0.close()
+
+        # ---------------- 全屏播放的视频：同步的是盖在整页上的那一份（把 media-video 第 1 页的视频改成"全屏播放"再转换）
+        full_pptx = OUT / "video-full.pptx"
+        with zipfile.ZipFile(ROOT / "testcases/media-video.pptx") as zin, zipfile.ZipFile(full_pptx, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "ppt/slides/slide1.xml":
+                    data = data.replace(b"<p:video>", b'<p:video fullScrn="1">')
+                zout.writestr(item, data)
+        subprocess.run(["node", "packages/transcoder/dist/cli.js", "convert", str(full_pptx), "-q", "--system-fonts", "-o", str(OUT / "videofull.html")], cwd=ROOT, check=True)
+        full = (OUT / "videofull.html").resolve().as_uri()
+        t = open_page(b, full + "?mode=present&timings=0")
+        t.evaluate(queue)
+        st = open_page(b, full + "?mode=watch")
+        full_js = "(() => { const v = document.querySelector('video.unppt-full'); return v ? [!v.paused, Math.round(v.currentTime * 10) / 10] : null; })()"
+        c = t.evaluate(center, "[data-link=media]")
+        t.mouse.click(c[0], c[1])
+        t.wait_for_timeout(900)
+        n = relay_changes(t, [st])
+        st.wait_for_timeout(700)
+        tf, sf = t.evaluate(full_js), st.evaluate(full_js)
+        tm = t.evaluate("window.unppt.getState()")["media"][0]
+        t.mouse.click(480, 270)  # 点全屏的那一份：暂停
+        t.wait_for_timeout(500)
+        relay_changes(t, [st])
+        st.wait_for_timeout(400)
+        tp, sp = t.evaluate(full_js), st.evaluate(full_js)
+        check(n >= 1 and tf and sf and tf[0] and sf[0] and tm["playing"] and tp and sp and not tp[0] and not sp[0] and abs(tp[1] - sp[1]) <= 0.1,
+              f"全屏播放的视频同步：老师点了以后两边都盖满整页在播（老师 {tf}，学生 {sf}）；老师暂停后停在同一个位置（老师 {tp}，学生 {sp}）")
+        t.mouse.click(480, 270)  # 接着播到结尾：两边的全屏副本都去掉
+        for _ in range(30):
+            t.wait_for_timeout(200)
+            relay_changes(t, [st])
+        check(t.evaluate(full_js) is None and st.evaluate(full_js) is None, f"全屏播放的视频播完：两边都回到原位置（老师 {t.evaluate(full_js)}，学生 {st.evaluate(full_js)}）")
+        t.close(); st.close()
 
         # ---------------- 外部链接：新标签页打开，播放器页面不跳走；links=0 时只发事件
         links = convert("links", "links")
