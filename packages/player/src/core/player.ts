@@ -127,10 +127,11 @@ export class Player {
       unblank: () => { this.blankScreen.hide(); this.emit('change'); },
       jump: (n) => { if (n >= 1 && n <= this.deck.slideCount) this.goto(n - 1, 0); },
     }));
-    // 声音被浏览器拦截期间：在播放器里点一下、按一下键就恢复出声（观看模式也是，这是那里点击唯一的作用）
+    // 声音被浏览器拦截期间：演绎模式下在播放器里点一下、按一下键就恢复出声。
+    // 观看模式不响应任何用户操作，只能由宿主在用户点击时发 enableSound
     const doc = host.ownerDocument;
     const unblock = () => { unblockSound(this.root); };
-    for (const ev of ['pointerdown', 'keydown'] as const) {
+    for (const ev of watch ? [] : ['pointerdown', 'keydown'] as const) {
       doc.addEventListener(ev, unblock, true);
       this.cleanup.push(() => doc.removeEventListener(ev, unblock, true));
     }

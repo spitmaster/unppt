@@ -672,7 +672,7 @@ After the student's own stall it catches up by the same rules; when the teacher 
 1. add `allow="autoplay"` to a cross-origin iframe;
 2. on `soundblocked`, show a "Click to enable sound" prompt;
 3. in the handler of that click, send the `enableSound` command **immediately** (do not await anything else first, or the browser no longer counts the click);
-4. if another `soundblocked` arrives afterwards, the browser does not count a click on the host page: ask the user to click the deck itself. While sound is blocked, a click anywhere on the deck restores it (in watch mode this is the only thing a click does).
+4. if another `soundblocked` arrives afterwards, the browser does not count that click on the host page. Watch mode does not respond to any user input, so clicking the deck does nothing; switch to an embedding the browser accepts: a same-origin iframe, or no iframe at all (`mount` the player into your own page). (In present mode a click on the deck restores the sound.)
 
 ```html
 <iframe id="student" src="index.html?mode=watch" allow="autoplay"></iframe>

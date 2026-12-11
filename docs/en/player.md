@@ -628,7 +628,7 @@ The rightmost item on the bar is a speaker button: clicking it toggles mute; hov
 
 Watch mode has no control bar; it shows a read-only status display instead (`ui/media-status.ts`): a thin progress line and the time on hover, a pause icon while the presenter has paused, a spinner while buffering, and a mute icon when muted or when sound is blocked by the browser. None of it is shown with `?ui=0`.
 
-When the browser refuses to play sound without a click, media plays muted and a `soundblocked` event is sent; a click inside the player (or `enableSound` sent by the host in a user click) restores the sound.
+When the browser refuses to play sound without a click, media plays muted and a `soundblocked` event is sent; `enableSound` sent by the host in a user click restores the sound; in present mode a click inside the player does too, while watch mode does not respond to clicks.
 
 ### 12.3 Animation and transition sounds
 

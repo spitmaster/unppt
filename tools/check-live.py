@@ -511,13 +511,31 @@ def main():
               f"声音被拦截：{'改成静音播放' if blocked[0] else '连静音都不让播，先停着'} {blocked}，发了 soundblocked，状态里 blocked={m.get('blocked')}（不算课堂静音）")
         s0 = st.evaluate(STATE)
         st.evaluate("window.__ev = []")
+        # 观看模式不响应任何用户操作：点课件画面、按键都不恢复出声，只有 enableSound 指令可以
         st.mouse.click(480, 270)
+        st.keyboard.press("a")
+        st.wait_for_timeout(600)
+        still = st.evaluate(a_js)
+        check(still[1:3] == blocked[1:3] and st.evaluate(STATE) == s0 and st.evaluate("window.__ev") == [],
+              f"观看模式下声音被拦截后点课件画面、按键：没有反应，仍然是被拦截的状态 {still}，不翻页，不发事件")
+        st.evaluate("window.unppt.enableSound()")
         st.wait_for_timeout(600)
         opened = st.evaluate(a_js)
         ev = st.evaluate("window.__ev")
-        check(opened[:3] == [True, False, None] and st.evaluate(STATE) == s0 and ["change", False] in ev and not any(e[0] == "soundblocked" for e in ev),
-              f"声音被拦截后在课件画面上点一下：恢复出声 {opened}，不翻页，发了 change")
+        check(opened[:3] == [True, False, None] and ["change", False] in ev and not any(e[0] == "soundblocked" for e in ev),
+              f"观看模式下发 enableSound：恢复出声 {opened}，发了 change")
         st.close()
+        # 演绎模式本来就由观看者自己操作：声音被拦截后在课件画面上点一下就恢复出声
+        pr = b.new_page(viewport={"width": 960, "height": 540})
+        pr.add_init_script(scenario)
+        pr.goto(audio + "?timings=0")
+        pr.wait_for_timeout(2500)
+        was = pr.evaluate(a_js)
+        pr.mouse.click(480, 270)
+        pr.wait_for_timeout(600)
+        now = pr.evaluate(a_js)
+        check(was[1:3] in ([True, "1"], [True, "2"]) and now[1:3] == [False, None], f"演绎模式下声音被拦截后在课件画面上点一下：恢复出声（之前 {was}，之后 {now}）")
+        pr.close()
         # 宿主页面里用 iframe 跨域嵌入（allow="autoplay"）：宿主页面上的按钮被点击时立刻发 enableSound
         host = OUT / "host.html"
         host.write_text("""<!doctype html><meta charset="utf-8"><body style="margin:0">
@@ -545,11 +563,6 @@ def main():
         check("soundblocked" in before and "CLICK" in got and (ok_host or (opened[1:3] in ([True, "1"], [True, "2"]) and "soundblocked" in after)),
               f"iframe 里声音被拦截，宿主收到 {before}；点宿主页面上的按钮发 enableSound 后"
               f"{'恢复出声' if ok_host else '浏览器不认这次点击，仍然静音播着并再次通知'}：{opened} {after}")
-        if not ok_host:
-            hp.mouse.click(400, 60 + 225)
-            hp.wait_for_timeout(600)
-            opened = frame.evaluate(a_js)
-            check(opened[:3] == [True, False, None], f"iframe 里点一下课件画面：恢复出声 {opened}")
         hp.close()
         b.close()
     print("\n全部通过" if not failed else f"\n{failed} 项失败")

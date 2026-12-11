@@ -670,7 +670,7 @@ flowchart TD
 1. 跨域的 iframe 加上 `allow="autoplay"`；
 2. 收到 `soundblocked` 时提示"点击开启声音"；
 3. 在那次点击的处理函数里**立刻**发 `enableSound` 指令（中间不要等别的异步操作，否则浏览器不认这次点击）；
-4. 如果之后又收到一次 `soundblocked`，说明浏览器不认宿主页面上的点击：请用户点一下课件画面。声音被拦截期间，点课件画面的任何位置都会恢复出声（观看模式下这是点击唯一的作用）。
+4. 如果之后又收到一次 `soundblocked`，说明浏览器不认宿主页面上的这次点击。观看模式不响应任何用户操作，点课件画面没有用；这时要换成浏览器认的嵌入方式：和课件同域的 iframe，或者不用 iframe、直接 `mount` 到你自己的页面里。（演绎模式下点一下课件画面就会恢复出声。）
 
 ```html
 <iframe id="student" src="index.html?mode=watch" allow="autoplay"></iframe>
